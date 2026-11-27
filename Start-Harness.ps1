@@ -84,14 +84,21 @@ if (-not $env:NGROK_API_KEY) {
 
 Push-Location $root
 try {
-    & $pnpmCommand.Source dsh web --port 3081 2>&1 | ForEach-Object {
-        $line = "$_"
-        Write-Output $line
-        if ($line -match '(http://127\.0\.0\.1:3081/\?token=[A-Za-z0-9_-]+)') {
-            [System.IO.File]::WriteAllText($urlFile, $Matches[1])
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $pnpmCommand.Source dsh web --port 3081 2>&1 | ForEach-Object {
+            $line = "$_"
+            Write-Output $line
+            if ($line -match '(http://127\.0\.0\.1:3081/\?token=[A-Za-z0-9_-]+)') {
+                [System.IO.File]::WriteAllText($urlFile, $Matches[1])
+            }
         }
+        $launcherExitCode = $LASTEXITCODE
     }
-    $launcherExitCode = $LASTEXITCODE
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
     if ($launcherExitCode -ne 0) { exit $launcherExitCode }
 }
 finally {
