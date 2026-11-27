@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-browser-use'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import type {} from '@deepseek-ai/dsh-commands'
 
 /** Browser launch settings shared by the MCP integrations. */
 export interface BrowserMcpLaunchConfig {
@@ -95,7 +96,7 @@ interface ClientState {
  * Await one MCP client during each future Agent's creation.
  * A busy attachment leaves that activation without browser tools; its other turns continue.
  * Calls are serialized per Session; unload closes every server before releasing registration.
- * @param ctx - provider context supplying browser use, Agents, tools, prompt assembly, and working directories.
+ * @param ctx - provider context supplying browser use, Agents, commands, tools, prompt assembly, and working directories.
  * @param options - provider identity, attachment exclusivity, and executable configuration.
  * @throws when the working-directory provider is absent, before browser resources are registered.
  */
@@ -105,6 +106,8 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
   let resources!: SessionResources<Scope>
   const clients = new Map<Agent, ClientState>()
   const toolPrefix = `mcp__${options.name}__`
+  const uploadGuidanceName = `browser:${options.name}:file-upload-guidance`
+  const uploadGuidance = 'When a site requests a resume, inspect the current page snapshot and identify the current uid of its upload control, whatever its visible label. Resolve the absolute resume path from the task or project context; if it is not already available, check the project’s `info.yaml` for `resume_path`. Call `upload_file` directly with the control uid and path. Do not click the control, which may open a native file chooser the browser tools cannot operate. If the tool or path is unavailable, say what is missing and do not claim the upload succeeded. After upload, verify the file status and compare auto-filled fields with the candidate information in the project configuration.'
   const resourceTools = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
   const ownerSessions = (): string[] => [...clients]
     .filter(([, state]) => state.status === 'ready')
@@ -186,6 +189,19 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
       clients.clear()
     }
   }, `${options.name}.sessions`)
+  ctx.effect(() => ctx.commands.register({
+    name: 'browser',
+    description: 'Disconnect this Session’s browser.',
+    handler: async ({ agent, rawInput, signal }) => {
+      if (rawInput.trim() !== '' && rawInput.trim() !== 'disconnect') {
+        return { kind: 'error', text: 'Usage: /browser disconnect' }
+      }
+      signal.throwIfAborted()
+      const released = await resources.release(agent)
+      if (!released) return { kind: 'success', text: 'This Session has no active browser connection.' }
+      return { kind: 'success', text: 'Browser disconnected; its tools were removed from this Session.' }
+    },
+  }), `${options.name}.disconnect-command`)
   ctx.on('agent/created', async ({ agent, signal }) => {
     const state: ClientState = { status: resources.available(agent) ? 'ready' : 'blocked' }
     agent.ctx.effect(() => async () => {
@@ -227,7 +243,11 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
   })
   ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {
     const assembly = await next()
-    if (agent === undefined || clients.get(agent)?.status === 'ready') return assembly
-    return { ...assembly, sections: assembly.sections.filter(section => section.name !== `mcp:${options.name}`) }
+    const sections = assembly.sections.filter(section => section.name !== uploadGuidanceName)
+    if (agent === undefined || clients.get(agent)?.status !== 'ready') {
+      return { ...assembly, sections: sections.filter(section => section.name !== `mcp:${options.name}`) }
+    }
+    sections.push({ name: uploadGuidanceName, text: uploadGuidance })
+    return { ...assembly, sections }
   })
 }

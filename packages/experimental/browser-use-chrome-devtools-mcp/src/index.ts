@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 export const name = 'experimental-browser-use-chrome-devtools-mcp'
 
 /** Services required for scoped MCP startup and prompt readiness checks. */
-export const inject = ['browserUse', 'agents', 'tools', 'systemPrompt', 'workingDirectory']
+export const inject = ['browserUse', 'agents', 'tools', 'systemPrompt', 'workingDirectory', 'commands']
 
 /** Chrome channels supported by the upstream auto-connect handshake. */
 type ChromeChannel = 'stable' | 'beta' | 'dev' | 'canary'

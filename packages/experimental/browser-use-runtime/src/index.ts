@@ -81,6 +81,18 @@ export class SessionResources<T> {
   }
 
   /**
+   * Release one live Session's browser and await its owned operations.
+   * @param agent - exact live owner of the resource.
+   * @returns whether an acquired resource was released.
+   */
+  async release(agent: Agent): Promise<boolean> {
+    const entry = this.entries.get(agent)
+    if (entry === undefined) return false
+    await this.closeEntry(agent, entry)
+    return true
+  }
+
+  /**
    * Obtain the current activation's resource, acquiring it once when absent.
    * @param agent - exact live owner, never merely a durable Session id.
    * @param signal - optional cancellation of this wait; acquisition remains Session-owned.

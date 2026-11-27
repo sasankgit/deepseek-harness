@@ -31,6 +31,8 @@ Native providers construct `SessionResources` from the package root, supplying r
 
 MCP providers use `mountSessionMcp` from `@deepseek-ai/dsh-experimental-browser-use-runtime/mcp`, supplying their fixed server name, executable, arguments, and ownership policy. The mounting context must provide `workingDirectory`. Acquisition uses the [working-directory service](../../session/working-directory/README.md) to validate or recover the current directory and set the MCP server process's initial directory. Retained servers keep that directory when the Session later selects another. The helper awaits one scoped client startup and discovery attempt within each future Agent's `agent/created` event. Agent creation or resume completes after discovery, before queued input runs; a successful client remains owned by that Session across turns.
 
+The helper registers `/browser disconnect` for the owning Agent. Selecting `/browser` from the slash-command menu runs the same action. It closes that Session's MCP client, waits for its operations, and disposes its scoped tools without ending the Session; externally owned browser processes remain open.
+
 A busy attachment skips startup permanently for that live activation while its other work continues. Releasing the attachment does not retry skipped activations; a newly created or resumed Agent can acquire it. Startup failure or cancellation rejects Agent creation or resume and triggers creation rollback, including client cleanup. Reconnection is disabled. Loading or reloading a provider applies only to future Agent activations.
 
 Callers can inspect prompt assembly and scoped tool definitions after awaited Agent creation or resume completes.
@@ -68,6 +70,8 @@ The [MCP helper](src/mcp.ts) connects within serial `agent/created`; [AgentLoop]
 ## Model Experience
 
 Indirectly, through provider-owned browser tools discovered before model request assembly and through [working-directory recovery](../../session/working-directory/README.md); providers and the MCP client own tool descriptions, schemas, results, and image behavior, while the directory service owns directory context.
+
+For an active browser Session, the runtime adds resume-upload guidance: identify the current upload-control uid regardless of its label, use `upload_file` directly with an absolute resume path, and check the project’s `info.yaml` for `resume_path` if the path is not in context. The model must not click the control; if the tool or path is unavailable, it must say what is missing. After upload, it must verify the file and any auto-filled fields.
 
 #### KV Cache effect
 

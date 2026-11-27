@@ -31,6 +31,8 @@ kind: "package-library"
 
 MCP 提供方使用 `@deepseek-ai/dsh-experimental-browser-use-runtime/mcp` 中的 `mountSessionMcp`，提供固定服务器名称、可执行文件、参数与所有权策略。挂载上下文必须提供 `workingDirectory`。获取连接时通过[工作目录服务](../../session/working-directory/README.zh.md)验证或恢复当前目录，并将其设为 MCP 服务器进程的初始目录。Session 后续选择其他目录时，保留的服务器继续使用该目录。辅助库在每个后续 Agent 的 `agent/created` 事件中等待一次有作用域的客户端启动与发现尝试。Agent 创建或恢复在发现完成后结束，随后才运行排队输入；成功的客户端跨轮次归该 Session 所有。
 
+辅助库为所属 Agent 注册 `/browser disconnect`。从斜杠菜单选择 `/browser` 会执行相同操作。命令会关闭该 Session 的 MCP 客户端，等待其操作完成，并释放其有作用域的工具，但不会结束 Session；外部拥有的浏览器进程仍保持打开。
+
 附加连接被占用时，本次激活永久跳过启动，但其他工作继续运行。连接释放不会触发被跳过激活的重试；新创建或恢复的 Agent 可以获取连接。启动失败或取消会拒绝 Agent 创建或恢复，并触发包含客户端清理的创建回滚。重连已禁用。加载或重新加载提供方只作用于后续的 Agent 激活。
 
 调用方在等待 Agent 创建或恢复完成后，即可检查提示词组装和作用域工具定义。
@@ -68,6 +70,8 @@ MCP 提供方使用 `@deepseek-ai/dsh-experimental-browser-use-runtime/mcp` 中�
 ## 模型体验
 
 通过在模型请求组装前发现的提供方浏览器工具，以及[工作目录恢复](../../session/working-directory/README.zh.md)间接影响模型；提供方与 MCP 客户端拥有工具描述、schema、结果与图像行为，目录服务拥有目录上下文。
+
+浏览器 Session 处于活动状态时，运行时会提示模型处理简历上传：识别当前上传控件 uid（不论控件标签是什么），使用绝对简历路径直接调用 `upload_file`，并在上下文没有路径时检查项目 `info.yaml` 的 `resume_path`。模型不得点击控件；缺少工具或路径时须说明情况。上传后须核实文件状态和自动填充字段。
 
 #### KV Cache 影响
 

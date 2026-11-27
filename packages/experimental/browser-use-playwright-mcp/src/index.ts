@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 export const name = 'experimental-browser-use-playwright-mcp'
 
 /** Services required for scoped MCP startup and prompt readiness checks. */
-export const inject = ['browserUse', 'agents', 'tools', 'systemPrompt', 'workingDirectory']
+export const inject = ['browserUse', 'agents', 'tools', 'systemPrompt', 'workingDirectory', 'commands']
 
 /** Fixed Chromium launch or existing-browser attachment settings. */
 export type Config = BrowserMcpConfig

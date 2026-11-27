@@ -74,6 +74,8 @@ Chrome 会询问是否允许每次连接。批准后，该 Session 可控制浏�
 
 只要活动 Session 保持连接，浏览器状态就会跨轮次保留。MCP 服务器在经验证的 Session 当前工作目录中启动；Session 后续改变目录时，服务器保留启动目录。销毁会等待服务器关闭，再释放资源。重新加载后恢复 Session 会创建新的浏览器运行状态；已保存的对话历史不会还原 Cookie 或页面。
 
+运行 `/browser disconnect`，或从斜杠菜单中选择 `/browser`，即可停止此 Session 的 MCP 服务器并移除浏览器工具，同时保持 Session 打开。此命令不会关闭已附加的外部 Chrome 实例或其页面。
+
 </details>
 
 -----

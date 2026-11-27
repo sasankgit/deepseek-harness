@@ -74,6 +74,8 @@ The provider resolves its pinned npm entry and starts it under the current Node 
 
 Browser state survives turns while its live Session remains attached. The MCP server starts in the Session's validated current working directory and retains that launch directory after later Session directory changes. Disposal waits for server shutdown before releasing resources. Resume after reload starts fresh browser runtime state; stored conversation history does not restore cookies or pages.
 
+Run `/browser disconnect`, or choose `/browser` from the slash-command menu, to stop this Session's MCP server and remove its browser tools while keeping the Session open. The command does not close an externally attached Chrome instance or its pages.
+
 </details>
 
 -----
