@@ -22,6 +22,20 @@ export function registerToasts(
   ctx.slots.registerFactory({ name: 'workspace.toast.content', scope: 'root' }, WorkspaceToast)
   ctx.slots.inject('workspace.toast', function* () {
     yield ctx.slots.register({
+      name: 'workspace.toast', key: 'sessionDeleted', locale: 'workspace',
+      inject: (): ToastDisplayInjected<'sessionDeleted'> => ({
+        display: (_notice, t) => ({ text: t('toast.sessionDeleted'), tone: 'success' }),
+      }),
+    }, ToastEntry<PropsRuntime<'workspace.toast', 'sessionDeleted'>>)
+    yield ctx.slots.register({
+      name: 'workspace.toast', key: 'sessionDeleteFailed', locale: 'workspace',
+      inject: (): ToastDisplayInjected<'sessionDeleteFailed'> => ({
+        display: (notice, t) => ({
+          text: t(notice.busy ? 'toast.sessionDeleteBusy' : 'toast.sessionDeleteFailed'), tone: 'warning',
+        }),
+      }),
+    }, ToastEntry<PropsRuntime<'workspace.toast', 'sessionDeleteFailed'>>)
+    yield ctx.slots.register({
       name: 'workspace.toast', key: 'sessionIdCopied', locale: 'workspace',
       inject: (): ToastDisplayInjected<'sessionIdCopied'> => ({
         display: (_notice, t) => ({ text: t('toast.sessionIdCopied'), tone: 'success' }),

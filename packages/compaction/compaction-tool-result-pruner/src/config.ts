@@ -8,9 +8,9 @@ export const PRUNE_MARKER = '\n\n[... tool result middle pruned ...]\n\n'
 
 /** Low-friction defaults for coding-agent tool output. */
 export const DEFAULTS: ResolvedConfig = deepFreeze({
-  thresholdChars: 8192,
-  headChars: 4096,
-  tailChars: 1024,
+  thresholdChars: 8000,
+  headChars: 4000,
+  tailChars: 1000,
 })
 
 const CONFIG_KEYS: ReadonlySet<string> = new Set([

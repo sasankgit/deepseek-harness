@@ -392,6 +392,23 @@ describe('tool execution', () => {
     )
   })
 
+  it('lets call middleware issue internal calls through the active MCP connection', async () => {
+    const client = createMockClient([{ name: 'inspect', inputSchema: { type: 'object' } }])
+    await syncTools(client as never, ctx, {
+      ...defaultOpts,
+      toolCallMiddleware: async (name, args, _execution, invoke) => {
+        await invoke('take_snapshot', {})
+        return invoke(name, args)
+      },
+    }, new Map())
+
+    await executeToolFixture(ctx, {
+      signal: testToolSignal, callId: ToolCallId('middleware'), name: 'mcp__srv__inspect', arguments: { uid: '1' },
+    })
+
+    expect(client.callTool.mock.calls.map(([params]) => params?.name)).toEqual(['take_snapshot', 'inspect'])
+  })
+
   it('sends the raw name for normalized public names', async () => {
     const client = createMockClient(
       [{ name: 'admin.reset', inputSchema: { type: 'object' } }],

@@ -33,6 +33,22 @@ kind: "package-reference"
   config:
     mode: launch
     headless: true
+    allowedTools:
+      - take_snapshot
+      - click
+      - fill
+      - fill_form
+      - upload_file
+      - press_key
+      - type_text
+      - hover
+      - wait_for
+      - handle_dialog
+      - navigate_page
+      - new_page
+      - select_page
+      - list_pages
+      - close_page
 ```
 
 使用 `mode: attach`，并在 `endpoint` 中设置 HTTP(S) 调试 URL 或 WS(S) 浏览器端点，即可操作已有浏览器。新的活动 Session 在初始化时占用附加连接，并持续保留直到卸载。如果连接已被占用，本次激活不使用该浏览器，但继续运行，后续轮次不会重试。连接释放后，新创建或恢复的激活可以获取它。其他 Session 的直接调用会失败。清理只断开连接，保留外部浏览器及其页面。
@@ -57,6 +73,10 @@ Chrome 会询问是否允许每次连接。批准后，该 Session 可控制浏�
 | `endpoint` | attach 时必填 | 已有浏览器调试端点 |
 | `channel` | autoConnect 时必填 | Chrome 通道：`stable`、`beta`、`dev` 或 `canary` |
 | `toolCallTimeoutMs` | MCP 客户端默认值 | 单次调用超时，单位为毫秒 |
+| `allowedTools` | 浏览器交互允许列表 | 精确的上游名称，顺序用于模型工具注册 |
+| `workspaceFileAccess` | `false` | 使用 Session 的启动目录作为上传和捕获文件的允许根目录 |
+
+`allowedTools` 选择注册给模型的确切上游工具。添加 `take_screenshot` 可捕获职位页面。服务器禁用调用方提供的 JavaScript，包括导航脚本。
 
 [配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-browser-use-chrome-devtools-mcp)列出接受的字段。浏览器模式由 profile 或 preset 选择。
 

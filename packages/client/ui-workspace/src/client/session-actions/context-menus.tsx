@@ -8,7 +8,9 @@ import type {
 } from '../contract/slots.ts'
 
 type Actions = Omit<PinSessionInjected & ArchiveSessionInjected, 'hooks'>
-  & ForkSessionInjected & RenameSessionInjected & SessionIdInjected
+  & ForkSessionInjected & RenameSessionInjected & SessionIdInjected & {
+    requestSessionDelete: (sessionId: ContextMenuTargetMap['session']['sessionId'], displayTitle: string) => void
+  }
 
 /**
  * Register built-in actions while retaining the legacy Slot for external components.
@@ -56,6 +58,10 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
     id: 'copy', label: t('menu.sessionId'), icon: { key: 'workspace.copy' }, separatorBefore: true,
     run: () => actions.copySessionId(target.sessionId),
   }])
+  register('delete', 700, ['session/delete'], target => allowed(target, 'session/delete') ? [{
+    id: 'delete', label: t('menu.deleteSession'), icon: { key: 'workspace.delete' }, danger: true, afterContent: true,
+    run: () => { actions.requestSessionDelete(target.sessionId, target.displayTitle) },
+  }] : [])
   register('archive', 600, ['workspace/archiveSession', 'workspace/unarchiveSession'], (target) => {
     const restoring = archived(target)
     if (!allowed(target, restoring ? 'workspace/unarchiveSession' : 'workspace/archiveSession')) return []

@@ -41,6 +41,7 @@ Add one entry per server; nothing else is required. After the harness starts, th
     args: ['-y', '@modelcontextprotocol/server-github']
     env:
       GITHUB_TOKEN: !!js process.env.GITHUB_TOKEN
+    allowedTools: [create_issue, list_issues]
 
 - id: mcp-web
   name: '@deepseek-ai/dsh-mcp-client'
@@ -58,6 +59,7 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `serverName` | required | Namespace for the server's tool names; `[A-Za-z0-9_-]{1,32}`, unique inside one registration scope |
 | `command` / `args` / `env` / `cwd` | — | stdio: executable, arguments, extra env merged over scrubbed ambient env, working directory |
 | `url` / `headers` | — | streamable-http: endpoint URL and extra request headers |
+| `allowedTools` | all server tools | Exact raw MCP tool names to expose; array order is retained in registration |
 | `toolCallTimeoutMs` | `60,000` | Timeout per `tools/call` or resource request |
 | `maxInstructionBytes` | `32,768` | Maximum UTF-8 bytes of server instructions including attribution; an oversized value rejects the connection |
 | `failOnStartupError` | `false` | Reject plugin activation when the initial connection or tool synchronization fails |
@@ -67,6 +69,8 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `reconnect.maxAttempts` | `10` | Consecutive failed attempts per outage before giving up |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-mcp-client) is the exhaustive source for every accepted field.
+
+Providers may pass a result transformer when mounting this client. It runs on raw `tools/call` results before MCP result validation and model projection; use it for provider-owned output compaction.
 
 After startup, the server's tools appear as `mcp__<serverName>__<tool>` — try a prompt that uses one. If the initial connection fails, the harness still starts but no tools from that server appear, and an error is logged. Setting `failOnStartupError: true` rejects plugin activation; [app-boot's startup policy](../../boot/app-boot/README.md) still permits an optional MCP entry to fail without aborting the harness.
 

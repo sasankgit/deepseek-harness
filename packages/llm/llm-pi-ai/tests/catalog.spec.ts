@@ -71,6 +71,38 @@ async function harness(config: LlmPiAi.Options): Promise<Context> {
 }
 
 describe('hand-declared providers', () => {
+  it.each(['max_tokens', 'max_completion_tokens'] as const)(
+    'omits implicit %s and forwards an explicit request cap', async (maxTokensField) => {
+      const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+      const ctx = await harness(gateway(`${server.url}/v1`, {
+        omitImplicitMaxTokens: true,
+        compat: { maxTokensField },
+        defaultMaxTokens: 4096,
+        models: [{ id: 'acme-large', contextWindow: 65_536 }],
+      }))
+      const request = {
+        provider: 'acme-gateway', model: 'acme-large',
+        messages: [createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'test' } })],
+      }
+      expect((await assemble(ctx, request)).finish).toEqual({ kind: 'stop' })
+      expect((await assemble(ctx, { ...request, maxTokens: 256 })).finish).toEqual({ kind: 'stop' })
+
+      expect(server.requests).toHaveLength(2)
+      expect(server.requests[0]).not.toHaveProperty('max_tokens')
+      expect(server.requests[0]).not.toHaveProperty('max_completion_tokens')
+      expect(server.requests[1]).toHaveProperty(maxTokensField, 256)
+    },
+  )
+
+  it('rejects server-managed limits for a route using another protocol', () => {
+    expect(() => resolveProfiles({
+      gateway: {
+        api: 'openai-responses', baseURL: 'https://gateway.example/v1',
+        models: [{ id: 'private-model' }], omitImplicitMaxTokens: true,
+      },
+    })).toThrow(/omitImplicitMaxTokens requires OpenAI Chat Completions/)
+  })
+
   it('serves a route pi-ai has never heard of from its own declaration', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(gateway(`${server.url}/v1`))

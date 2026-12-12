@@ -29,6 +29,8 @@ Desktop product events use the optional [product analytics service](../product-a
 
 Saving credentials or a custom provider preserves the selected model. The user can select an available model from the composer.
 
+Under **Add model provider**, choose **Third-party model provider**, then **OpenRouter**. Select **Single model** to use one model, or **Fallback chain** to use an ordered list. Use **Fetch available models** in the editor to search the current tool-capable chat catalog. OpenRouter lists free and paid models together. In chain mode, reorder the rows to set priority and select the first model in the composer to use the chain.
+
 DeepSeek Account appears first and DeepSeek second in the provider list; third-party providers retain their directory order.
 
 Open the Models page from the Settings navigation to see every configured provider as a row. A whole-section provider whose key is not configured anywhere renders as its open setup card instead, but only in the first-run posture and only until the user closes that card. Each card kind owns its own open state, so closing one never discards a draft in another.

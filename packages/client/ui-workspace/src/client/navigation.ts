@@ -384,6 +384,14 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     if (this.mainReference?.sessionId === sessionId) this.clearMain()
   }
 
+  /**
+   * Clear the main view after the Host has deleted its Session.
+   * @param sessionId - Session deleted by the Host.
+   */
+  clearDeletedSession(sessionId: SessionId): void {
+    if (this.mainReference?.sessionId === sessionId) this.clearMain()
+  }
+
   async unarchiveSession(sessionId: SessionId): Promise<void> {
     await this.workspaces.unarchiveSession(sessionId)
   }

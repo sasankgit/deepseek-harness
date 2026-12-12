@@ -33,6 +33,7 @@ const PiAiConfig = Schema.object({
     displayName: Schema.string(),
     api: Schema.union(PROTOCOLS),
     baseURL: Schema.string(),
+    openRouterModelMode: Schema.union(['single', 'fallback']),
     models: Schema.array(Schema.object({
       id: Schema.string().required(),
       name: Schema.string(),
@@ -621,6 +622,29 @@ describe('endpoint interrogation', () => {
       baseURL: 'https://proxy.example/v1',
       api: 'openai-responses',
     })
+  })
+
+  it('replaces the OpenRouter model list with the selected live model in single mode', async () => {
+    const baseURL = 'https://openrouter.ai/api/v1'
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'example/old:free' }, { id: 'example/new:free' }])))
+    const { mutate } = await mountSection({
+      discover,
+      providers: { openrouter: { baseURL, models: [{ id: 'example/old:free' }] } },
+    })
+    openEditor('openrouter')
+    fireEvent.change(screen.getByRole('combobox', { name: en.openRouterMode }), { target: { value: 'single' } })
+    fireEvent.click(screen.getByText(en.fetchModels))
+    fireEvent.click(await screen.findByRole('radio', { name: 'example/new:free' }))
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'example/old:free' }).checked).toBe(false)
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(screen.getByText(en.apply))
+
+    expect(discover).toHaveBeenCalledWith('llm-pi-ai', { provider: 'openrouter', baseURL })
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops).toEqual(expect.arrayContaining([
+      { op: 'set', path: ['providers', 'openrouter', 'openRouterModelMode'], value: 'single' },
+      { op: 'set', path: ['providers', 'openrouter', 'models'], value: [{ id: 'example/new:free' }] },
+    ]))
   })
 
   it('opens on the configured models and appends a newly checked one, keeping a row the user already tuned', async () => {

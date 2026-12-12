@@ -44,7 +44,7 @@ import type {
 import { buildProvider, supportedProtocols } from './provider.ts'
 
 /** Default maximum idle interval while an adapter stream read is outstanding. */
-export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 900_000
 
 /**
  * Default request-level bound on base64-encoded image payload. Every image in
@@ -108,6 +108,8 @@ export interface PiAiProviderProfile {
    * unset fields from the installed model of the same id.
    */
   models?: PiAiModelProfile[]
+  /** OpenRouter routing over an explicit model list in priority order. */
+  openRouterModelMode?: 'single' | 'fallback'
   /**
    * Installed-catalog customizations by model id: each entry reshapes that
    * one model with the same fields a {@link models} entry takes, while the
@@ -137,6 +139,8 @@ export interface PiAiProviderProfile {
    * never becomes a per-request cap on its own.
    */
   defaultMaxTokens?: number
+  /** Let an OpenAI Chat Completions server choose the output limit for requests without an explicit cap. */
+  omitImplicitMaxTokens?: boolean
   /**
    * Request modalities for a model this route lists that neither its entry's
    * {@link PiAiModelProfile.input} nor the installed catalog declares (default
@@ -210,6 +214,8 @@ export interface ResolvedPiAiProviderProfile
   catalogError?: string
   /** Per-model failures reported before attempting a request. */
   modelErrors: ReadonlyMap<string, string>
+  /** OpenRouter fallback IDs in priority order. */
+  fallbackModels?: readonly string[]
   /**
    * Per-request output caps this profile explicitly configured, by model id.
    * The seam materializes one only into a request that names no cap of its
@@ -330,9 +336,11 @@ const profile = z.object({
   baseURL: z.string(),
   models: z.array(modelProfile),
   modelOverrides: z.dict(modelOverride),
+  openRouterModelMode: z.union(['single', 'fallback']),
   compat: compatProfile,
   defaultContextWindow: z.number().step(1).min(1).default(DEFAULT_CONTEXT_WINDOW),
   defaultMaxTokens: z.number().step(1).min(1).default(DEFAULT_MAX_TOKENS),
+  omitImplicitMaxTokens: z.boolean().default(false),
   defaultInput: z.array(z.union(MODALITIES)).default([...DEFAULT_INPUT]),
   headers: z.dict(z.string()),
   reasoning: z.union(THINKING_LEVELS),
@@ -463,9 +471,20 @@ export function resolveProfiles(
     let piProvider: Provider | undefined
     let catalogError: string | undefined
     try {
+      const mode = source.openRouterModelMode
+      const api = source.api ?? (mode === undefined ? undefined : 'openai-completions')
+      if (mode !== undefined) {
+        if (provider !== 'openrouter' || api !== 'openai-completions') {
+          throw new PiAiCatalogError('openRouterModelMode requires the OpenRouter Chat Completions route')
+        }
+        const count = source.models?.length ?? 0
+        if (mode === 'single' ? count !== 1 : count < 2) {
+          throw new PiAiCatalogError('OpenRouter single mode requires one model and fallback mode requires at least two')
+        }
+      }
       catalog = resolveRouteModels({
         provider,
-        ...source.api === undefined ? {} : { api: source.api },
+        ...api === undefined ? {} : { api },
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
         ...source.models === undefined ? {} : { models: source.models },
         ...source.modelOverrides === undefined ? {} : { modelOverrides: source.modelOverrides },
@@ -474,11 +493,14 @@ export function resolveProfiles(
         defaultContextWindow: source.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
         defaultMaxTokens: source.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
       }, validation)
+      if (source.omitImplicitMaxTokens === true && catalog.models.some(model => model.api !== 'openai-completions')) {
+        throw new PiAiCatalogError(`llm-pi-ai: provider "${provider}" omitImplicitMaxTokens requires OpenAI Chat Completions models`)
+      }
       catalogError = catalog.modelErrors.values().next().value
       piProvider = buildProvider({
         provider,
         displayName,
-        ...source.api === undefined ? {} : { api: source.api },
+        ...api === undefined ? {} : { api },
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
         models: catalog.models,
         namesCredential: source.apiKeyEnv !== undefined,
@@ -500,6 +522,9 @@ export function resolveProfiles(
       retryPolicy: resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`),
       ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
       ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
+      ...source.openRouterModelMode === 'fallback' && piProvider !== undefined && catalog?.modelErrors.size === 0
+        ? { fallbackModels: catalog.models.map(model => model.id) }
+        : {},
       configuredMaxTokens: catalog?.configuredMaxTokens ?? new Map(),
       modelErrors: catalog?.modelErrors ?? new Map(),
       ...piProvider === undefined ? {} : { piProvider },

@@ -1,10 +1,13 @@
 /** Session-owned MCP browser processes and provider catalog activation. @module */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import Schema from '@deepseek-ai/schemastery'
 import { BrowserUseProviderName } from '@deepseek-ai/dsh-browser-use/brand'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
+import type { McpToolInvoker } from '@deepseek-ai/dsh-mcp-client'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { SessionResources } from './index.ts'
@@ -81,10 +84,18 @@ export interface SessionMcpOptions {
   command: string
   /** Arguments passed directly without a shell. */
   args: string[]
+  /** Optional arguments derived from the Session's validated startup directory. */
+  workspaceArgs?: (cwd: string) => string[]
   /** Explicit overrides merged into the MCP client's scrubbed child environment. */
   env?: Record<string, string>
   /** Per-call timeout override; omission retains the MCP client default. */
   toolCallTimeoutMs?: number
+  /** Upstream MCP tool names to expose, in the model-facing order. */
+  allowedTools?: readonly string[]
+  /** Transform one raw MCP result before validation and model projection. */
+  transformToolResult?: (rawName: string, result: unknown) => unknown
+  /** Add generic dropdown interaction and domain-note loading for this Chrome server. */
+  enhanceChromeCalls?: boolean
 }
 
 interface ClientState {
@@ -105,9 +116,17 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
   if (workingDirectory === undefined) throw new Error(`${options.name}: browser MCP requires a working-directory provider`)
   let resources!: SessionResources<Scope>
   const clients = new Map<Agent, ClientState>()
+  const attempts = new WeakMap<Agent, Map<string, { calls: number; failures: number }>>()
+  const loadedSiteNotes = new WeakMap<Agent, Set<string>>()
   const toolPrefix = `mcp__${options.name}__`
-  const uploadGuidanceName = `browser:${options.name}:file-upload-guidance`
-  const uploadGuidance = 'When a site requests a resume, inspect the current page snapshot and identify the current uid of its upload control, whatever its visible label. Resolve the absolute resume path from the task or project context; if it is not already available, check the project’s `info.yaml` for `resume_path`. Call `upload_file` directly with the control uid and path. Do not click the control, which may open a native file chooser the browser tools cannot operate. If the tool or path is unavailable, say what is missing and do not claim the upload succeeded. After upload, verify the file status and compare auto-filled fields with the candidate information in the project configuration.'
+  const browserGuidanceName = `browser:${options.name}:guidance`
+  const browserGuidance = 'Browser rules: act like a user. Read with take_snapshot, act with click and fill only. '
+    + (options.enhanceChromeCalls ? 'Use the current pageId from list_pages for page-scoped calls. ' : '')
+    + 'Snapshots are compact: `uid role "label" = value`. Set verbose to true when you need the full accessibility snapshot. Fill all empty required fields in one fill_form call. '
+    + 'For dropdowns use fill with the exact option text; if it returns FAILED or options, pick an option uid and click it, then confirm the field shows the value. '
+    + "If a click doesn't register, try press_key (ArrowDown, Enter), then hover and click. "
+    + "If the same step fails twice, or you get STOP, skip that field, continue, and list it at the end under 'Fields I could not set'. "
+    + 'evaluate_script does not exist. Never click final submit; stop and ask me to review. Only touch tabs you opened. Chrome tools are normal tools, not resources.'
   const resourceTools = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
   const ownerSessions = (): string[] => [...clients]
     .filter(([, state]) => state.status === 'ready')
@@ -143,11 +162,13 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
       exclusive: options.exclusive,
       async open(agent, signal) {
         const scope = createScope(ctx, agent)
+        let cwd = ''
         let cancellation: Promise<void> | undefined
         const cancel = (): void => { cancellation = scope.dispose() }
         signal.addEventListener('abort', cancel, { once: true })
         try {
           signal.throwIfAborted()
+          cwd = await workingDirectory.ensure(agent, signal)
           scope.ctx.on('tools/execute', async (exec, next) => {
             if (!exec.name.startsWith(toolPrefix)) return next()
             if (exec.agent !== agent) {
@@ -160,10 +181,16 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
             transport: 'stdio',
             serverName: options.name,
             command: options.command,
-            args: options.args,
+            args: [...options.args, ...(options.workspaceArgs?.(cwd) ?? [])],
             ...options.env === undefined ? {} : { env: options.env },
-            cwd: await workingDirectory.ensure(agent, signal),
+            cwd,
             ...options.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: options.toolCallTimeoutMs },
+            ...options.allowedTools === undefined ? {} : { allowedTools: [...options.allowedTools] },
+            ...options.transformToolResult === undefined ? {} : { transformToolResult: options.transformToolResult },
+            ...options.enhanceChromeCalls ? {
+              toolCallMiddleware: (rawName: string, args: Record<string, unknown>, _execution: unknown, invoke: McpToolInvoker) =>
+                runChromeToolCall(rawName, args, agent, cwd, invoke, attempts, loadedSiteNotes),
+            } : {},
             failOnStartupError: true,
             reconnect: { enabled: false },
           }))
@@ -241,13 +268,337 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
       }
     })
   })
+  ctx.on('agent/pre-step', ({ agent, messages }, next) => {
+    if (messages.some(message => message.source.kind === 'user')) attempts.delete(agent)
+    return next()
+  })
   ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {
     const assembly = await next()
-    const sections = assembly.sections.filter(section => section.name !== uploadGuidanceName)
+    const sections = assembly.sections.filter(section => section.name !== browserGuidanceName)
     if (agent === undefined || clients.get(agent)?.status !== 'ready') {
       return { ...assembly, sections: sections.filter(section => section.name !== `mcp:${options.name}`) }
     }
-    sections.push({ name: uploadGuidanceName, text: uploadGuidance })
+    sections.push({ name: browserGuidanceName, text: browserGuidance })
     return { ...assembly, sections }
   })
+}
+
+interface ChromeTargetBudget {
+  calls: number
+  failures: number
+}
+
+interface SnapshotOption {
+  uid: string
+  label: string
+}
+
+const STOP_FIELD_MESSAGE = 'STOP: ask the user to set this field manually and continue with the other fields.'
+
+/**
+ * Wrap Chrome interactions with dropdown recovery, per-uid limits, and optional site notes.
+ * @param rawName - raw upstream tool name requested by the model.
+ * @param args - model arguments for that tool.
+ * @param agent - Session owner used to isolate per-task and per-session state.
+ * @param cwd - validated Session working directory for site notes.
+ * @param invoke - raw MCP operation using the active connection.
+ * @param budgets - per-Agent, per-uid action budgets.
+ * @param loadedNotes - per-Agent set of domains whose notes were already considered.
+ * @returns the upstream result with any browser guidance appended.
+ */
+export async function runChromeToolCall(
+  rawName: string,
+  args: Record<string, unknown>,
+  agent: Agent,
+  cwd: string,
+  invoke: McpToolInvoker,
+  budgets: WeakMap<Agent, Map<string, ChromeTargetBudget>>,
+  loadedNotes: WeakMap<Agent, Set<string>>,
+): Promise<unknown> {
+  if (rawName === 'take_snapshot') {
+    const snapshot = await invoke(rawName, args)
+    return args.verbose === true || typeof args.filePath === 'string'
+      ? snapshot
+      : compactChromeSnapshotResult(rawName, snapshot)
+  }
+  const uid = typeof args.uid === 'string' ? args.uid : undefined
+  const targetAction = uid !== undefined && (rawName === 'click' || rawName === 'fill')
+  let budget: ChromeTargetBudget | undefined
+  if (targetAction) {
+    let agentBudgets = budgets.get(agent)
+    if (agentBudgets === undefined) {
+      agentBudgets = new Map()
+      budgets.set(agent, agentBudgets)
+    }
+    budget = agentBudgets.get(uid) ?? { calls: 0, failures: 0 }
+    if (budget.failures >= 2 || budget.calls >= 3) return textResult(STOP_FIELD_MESSAGE)
+    budget.calls++
+    agentBudgets.set(uid, budget)
+  }
+
+  try {
+    const page = typeof args.pageId === 'number' ? { pageId: args.pageId } : {}
+    const call = (name: string, values: Record<string, unknown> = {}): Promise<unknown> => invoke(name, { ...page, ...values })
+    let result: unknown
+    if (rawName === 'click' && uid !== undefined) {
+      const before = await call('take_snapshot')
+      const targetLine = snapshotText(before).split(/\r?\n/u).find(line => snapshotUid(line) === uid) ?? ''
+      result = await call(rawName, args)
+      if (!isMcpError(result) && /\b(?:button|combobox)\b/i.test(targetLine)) {
+        await new Promise(resolveWait => setTimeout(resolveWait, 120))
+        const after = await call('take_snapshot')
+        const visible = snapshotOptions(snapshotText(after))
+        if (visible.length > 0) {
+          const rendered = visible.slice(0, 25).map(option => `${option.uid} ${JSON.stringify(option.label)}`).join(' | ')
+          result = appendText(result, `Opened. Options: ${rendered}${visible.length > 25 ? ` | … (${visible.length} total)` : ''}`)
+        }
+      }
+    } else if (rawName === 'fill' && uid !== undefined && typeof args.value === 'string') {
+      result = await call(rawName, args)
+      if (isMcpError(result)) {
+        const options = await openAndReadOptions(uid, call)
+        const selected = chooseOption(options, args.value)
+        result = selected === undefined
+          ? textResult(`FAILED: options were [${options.slice(0, 25).map(option => `${option.uid} ${JSON.stringify(option.label)}`).join(' | ')}]`)
+          : await clickAndVerify(uid, selected, args.value, call)
+      } else {
+        const current = snapshotText(await call('take_snapshot'))
+        const targetLine = current.split(/\r?\n/u).find(line => snapshotUid(line) === uid) ?? ''
+        const displayed = snapshotValueMatches(current, uid, args.value)
+        const comboSelection = !/\bcombobox\b/i.test(targetLine) || snapshotSelectionMatches(current, args.value)
+        if (!displayed || !comboSelection) {
+          const options = await openAndReadOptions(uid, call)
+          const selected = chooseOption(options, args.value)
+          if (selected !== undefined) {
+            result = await clickAndVerify(uid, selected, args.value, call)
+          } else if (!displayed) {
+            result = textResult(`FAILED: options were [${options.slice(0, 25).map(option => `${option.uid} ${JSON.stringify(option.label)}`).join(' | ')}]`)
+          }
+        }
+      }
+    } else {
+      result = await call(rawName, args)
+    }
+
+    if (rawName === 'navigate_page' && typeof args.url === 'string' && !isMcpError(result)) {
+      result = await appendSiteNote(result, args.url, cwd, agent, loadedNotes)
+    }
+    if (budget !== undefined) {
+      const failed = isMcpError(result) || snapshotText(result).startsWith('FAILED:')
+      budget.failures = failed ? budget.failures + 1 : 0
+      if (budget.calls >= 3 || budget.failures >= 2) return appendText(result, STOP_FIELD_MESSAGE)
+    }
+    return result
+  } catch (error) {
+    if (budget !== undefined) {
+      budget.failures++
+      if (budget.failures >= 2) return textResult(STOP_FIELD_MESSAGE)
+    }
+    throw error
+  }
+}
+
+async function openAndReadOptions(uid: string, call: McpToolInvoker): Promise<SnapshotOption[]> {
+  await call('click', { uid })
+  await new Promise(resolveWait => setTimeout(resolveWait, 120))
+  return snapshotOptions(snapshotText(await call('take_snapshot', {})))
+}
+
+async function clickAndVerify(
+  targetUid: string,
+  option: SnapshotOption,
+  expected: string,
+  call: McpToolInvoker,
+): Promise<unknown> {
+  const clicked = await call('click', { uid: option.uid })
+  if (isMcpError(clicked)) return textResult(`FAILED: options were [${option.uid} ${JSON.stringify(option.label)}]`)
+  const snapshot = snapshotText(await call('take_snapshot', {}))
+  return snapshotValueMatches(snapshot, targetUid, expected)
+    ? textResult(`Selected ${JSON.stringify(option.label)}`)
+    : textResult(`FAILED: options were [${option.uid} ${JSON.stringify(option.label)}]`)
+}
+
+function chooseOption(options: SnapshotOption[], expected: string): SnapshotOption | undefined {
+  return options.find(option => option.label === expected)
+    ?? options.find(option => option.label.toLowerCase() === expected.toLowerCase())
+    ?? options.find(option => option.label.toLowerCase().includes(expected.toLowerCase()))
+}
+
+function snapshotValueMatches(snapshot: string, uid: string, expected: string): boolean {
+  const line = snapshot.split(/\r?\n/u).find(candidate => snapshotUid(candidate) === uid)
+  if (line === undefined) return false
+  const value = line.match(/\bvalue\s*[=:]\s*["']?([^"']*)/iu)?.[1]?.trim()
+    ?? line.match(/=\s*(.*)$/u)?.[1]?.trim() ?? ''
+  return value === expected || value.toLowerCase() === expected.toLowerCase()
+}
+
+function snapshotSelectionMatches(snapshot: string, expected: string): boolean {
+  return snapshot.split(/\r?\n/u).some(line => /\boption\b/i.test(line)
+    && extractSnapshotLabel(line).toLowerCase() === expected.toLowerCase()
+    && /\bselected\b|aria-selected\s*[=:]\s*["']?true\b/i.test(line))
+}
+
+function snapshotOptions(snapshot: string): SnapshotOption[] {
+  const found: SnapshotOption[] = []
+  for (const line of snapshot.split(/\r?\n/u)) {
+    if (!/\b(?:option|menuitem)\b|<option\b/i.test(line)) continue
+    const uid = snapshotUid(line)
+    if (uid === undefined) continue
+    found.push({ uid, label: extractSnapshotLabel(line) })
+  }
+  return found
+}
+
+function snapshotUid(line: string): string | undefined {
+  return line.match(/\buid(?:=|:)\s*["']?([\w.-]+)/i)?.[1]
+    ?? line.match(/^\s*([\w.-]+)\s+(?:option|button|combobox|listbox)\b/i)?.[1]
+}
+
+function snapshotText(result: unknown): string {
+  if (!isRecord(result) || !Array.isArray(result.content)) return ''
+  return result.content.filter(isRecord).filter(block => block.type === 'text' && typeof block.text === 'string')
+    .map(block => block.text as string).join('\n')
+}
+
+function isMcpError(result: unknown): boolean {
+  return isRecord(result) && result.isError === true
+}
+
+function appendText(result: unknown, text: string): unknown {
+  if (!isRecord(result)) return textResult(text)
+  const content = Array.isArray(result.content) ? [...result.content] : []
+  content.push({ type: 'text', text })
+  return { ...result, content }
+}
+
+function textResult(text: string): unknown {
+  return { content: [{ type: 'text', text }] }
+}
+
+async function appendSiteNote(
+  result: unknown,
+  pageUrl: string,
+  cwd: string,
+  agent: Agent,
+  loadedNotes: WeakMap<Agent, Set<string>>,
+): Promise<unknown> {
+  let url: URL
+  try {
+    url = new URL(pageUrl)
+  } catch {
+    return result
+  }
+  const domain = url.hostname.toLowerCase()
+  let loaded = loadedNotes.get(agent)
+  if (loaded === undefined) {
+    loaded = new Set()
+    loadedNotes.set(agent, loaded)
+  }
+  if (loaded.has(domain)) return result
+  loaded.add(domain)
+  const root = resolve(cwd)
+  const path = resolve(root, 'control', `${domain}.txt`)
+  const child = relative(root, path)
+  if (isAbsolute(child) || child === '..' || child.startsWith(`..${sep}`)) return result
+  try {
+    const contents = await readFile(path, 'utf8')
+    const lines = contents.split(/\r?\n/u).slice(0, 40)
+    return appendText(result, `Site notes (${domain}):\n${lines.join('\n')}`)
+  } catch (error) {
+    if (isRecord(error) && error.code === 'ENOENT') return result
+    throw error
+  }
+}
+
+/**
+ * Compact the upstream accessibility snapshot before it enters Session history.
+ * @param rawName - raw MCP tool name whose result was returned.
+ * @param result - unvalidated result returned by the MCP server.
+ * @returns the compacted snapshot result, or the original result for other tools.
+ */
+export function compactChromeSnapshotResult(rawName: string, result: unknown): unknown {
+  if (rawName !== 'take_snapshot' || !isRecord(result) || result.isError === true || !Array.isArray(result.content)) return result
+  let remaining = 6000
+  return {
+    ...result,
+    content: result.content.map((block) => {
+      if (!isRecord(block) || block.type !== 'text' || typeof block.text !== 'string') return block
+      const text = compactSnapshot(block.text, remaining)
+      remaining -= Array.from(text).length
+      return { ...block, text }
+    }),
+  }
+}
+
+const SNAPSHOT_CONTROL_ROLE = new RegExp(
+  String.raw`\b(button|textbox|text field|combobox|checkbox|radio|link|menuitem|tab|slider|`
+  + String.raw`spinbutton|searchbox|switch|listbox|dialog|alertdialog)\b`,
+  'i',
+)
+
+function compactSnapshot(source: string, maxChars: number): string {
+  const output: string[] = []
+  let options: SnapshotOption[] = []
+  let footerIndent: number | undefined
+  const flushOptions = (): void => {
+    if (options.length === 0) return
+    const retained = options.length <= 8 ? options : options.slice(0, 3)
+    output.push(`options (${options.length}): ${retained.map(option => `${option.uid} ${JSON.stringify(option.label)}`).join(' | ')}`)
+    options = []
+  }
+  for (const line of source.split(/\r?\n/u)) {
+    const trimmed = line.trim()
+    if (trimmed.length === 0) continue
+    const indent = line.length - line.trimStart().length
+    if (/<footer\b|role\s*=\s*["']?contentinfo/i.test(trimmed)
+      || (/\bfooter\b/i.test(trimmed) && /^(?:[-*]\s*)?footer\b/i.test(trimmed))) {
+      flushOptions()
+      footerIndent = indent
+      continue
+    }
+    if (footerIndent !== undefined) {
+      if (indent > footerIndent || /\bfooter\b/i.test(trimmed)) continue
+      footerIndent = undefined
+    }
+    if (/<option\b/i.test(trimmed) || /(?:^|\b)option(?:\b|:)/i.test(trimmed)) {
+      options.push({ uid: snapshotUid(trimmed) ?? '?', label: extractSnapshotLabel(trimmed) })
+      continue
+    }
+    flushOptions()
+    if (/\bStaticText\b/i.test(trimmed)) continue
+    if (/^!/.test(trimmed) || /\b(?:validation|alert|error message|invalid)\b/i.test(trimmed)) {
+      output.push(trimmed.startsWith('!') ? trimmed : `! ${trimmed}`)
+      continue
+    }
+    if (/\bheading\b/i.test(trimmed)) {
+      output.push(`heading ${JSON.stringify(extractSnapshotLabel(trimmed))}`)
+      continue
+    }
+    const uid = trimmed.match(/\buid(?:=|:)\s*["']?([\w.-]+)/i)?.[1]
+    const role = trimmed.match(SNAPSHOT_CONTROL_ROLE)?.[1]
+    if (role === undefined) continue
+    const label = extractSnapshotLabel(trimmed)
+    const attributes = trimmed.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '')
+    const value = trimmed.match(/\bvalue\s*(?:=|:)\s*(?:"([^"]*)"|'([^']*)'|(\S+))/i)
+    const states = attributes.match(/\b(?:required|checked(?:=mixed)?|selected|disabled|expanded|collapsed|focused|readonly)\b(?![=\w-])/gi)
+    const stateText = states?.length ? ` [${states.join(', ')}]` : ''
+    output.push(`${uid ?? '?'} ${role.toLowerCase()} ${JSON.stringify(label)} = ${value?.[1] ?? value?.[2] ?? value?.[3] ?? ''}${stateText}`)
+  }
+  flushOptions()
+  const joined = Array.from(output.join('\n'))
+  if (joined.length <= maxChars) return joined.join('')
+  const notice = '[Snapshot truncated. Set verbose to true for the full snapshot.]'
+  if (maxChars < notice.length) return ''
+  const end = joined.lastIndexOf('\n', maxChars - notice.length - 1)
+  return end > 0 ? `${joined.slice(0, end).join('')}\n${notice}` : notice
+}
+
+function extractSnapshotLabel(line: string): string {
+  return line.match(/\boption\b[^"']*["']([^"']+)["']/i)?.[1]
+    ?? line.match(/["']([^"']+)["']/)?.[1]
+    ?? line.replace(/^\s*(?:[-*]\s*)?(?:<option\b[^>]*>|option\s*:?|[^:]+:\s*)/i, '').trim()
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

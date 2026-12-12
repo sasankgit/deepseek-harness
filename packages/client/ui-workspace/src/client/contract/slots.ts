@@ -323,6 +323,8 @@ export type SessionRowActionProps<Injected extends object = object> =
 /** One transient Workspace notice rendered by the overlay toast entry. */
 export type RowToast =
   | { kind: 'archived'; sessionId: SessionId }
+  | { kind: 'sessionDeleted' }
+  | { kind: 'sessionDeleteFailed'; busy: boolean }
   | { kind: 'stoppedAndArchived'; sessionId: SessionId }
   | { kind: 'sessionIdCopied' }
   | { kind: 'sessionIdCopyFailed' }
@@ -415,6 +417,31 @@ export interface SessionArchiveConfirmInjected {
    */
   stopAndArchiveSession: (sessionId: SessionId) => Promise<void>
 }
+
+/** Session identity and label captured by the context menu. */
+export interface SessionDeleteRequest {
+  sessionId: SessionId
+  displayTitle: string
+}
+
+/** Confirm deletion for the captured row, independently of navigation. */
+export interface SessionDeleteInjected {
+  hooks: {
+    /** Session awaiting confirmation. */
+    deleteRequest: HostObservable<SessionDeleteRequest | null>
+  }
+  /** Dismiss the current confirmation. */
+  settleSessionDelete: () => void
+  /** Delete the confirmed Session and publish the outcome. */
+  deleteSession: (sessionId: SessionId) => Promise<void>
+}
+
+/** Props for the frame-wide Session deletion dialog. */
+export type SessionDeleteProps =
+  PropsRuntime<'shell.overlay'>
+  & PropsLocale<'workspace'>
+  & Omit<SessionDeleteInjected, 'hooks'>
+  & PropsHooks<SessionDeleteInjected['hooks']>
 
 /** Fork action share. */
 export interface ForkSessionInjected {

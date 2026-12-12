@@ -30,7 +30,24 @@ export interface ToolBridgeOptions {
   registrationFailure: 'contain' | 'throw'
   serverName: string
   toolCallTimeoutMs: number
+  /** Exact upstream-name allowlist in the required public schema order. */
+  allowedTools?: readonly string[]
+  /** Optional transform applied to each raw MCP result before validation. */
+  transformToolResult?: (rawName: string, result: unknown) => unknown
+  /** Intercept calls while retaining an invoker for internal MCP operations. */
+  toolCallMiddleware?: ToolCallMiddleware
 }
+
+/** Invoke a raw MCP tool with the active call's cancellation and timeout. */
+export type McpToolInvoker = (name: string, args: Record<string, unknown>) => Promise<unknown>
+
+/** Wrap one model-requested call and optionally issue internal calls to the same server. */
+export type ToolCallMiddleware = (
+  rawName: string,
+  args: Record<string, unknown>,
+  execution: ToolExecution,
+  invoke: McpToolInvoker,
+) => Promise<unknown>
 
 /** State for one sync generation: the current set of disposers keyed by public name. */
 export type ToolDisposers = Map<string, () => void>
@@ -121,7 +138,14 @@ export async function syncTools(
   const response = client.getServerCapabilities()?.tools === undefined
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh' })
-  for (const tool of response.tools) {
+  const upstreamTools = opts.allowedTools === undefined
+    ? response.tools
+    : opts.allowedTools.flatMap((name) => {
+      const tool = response.tools.find(candidate => candidate.name === name)
+      return tool === undefined ? [] : [tool]
+    })
+  const transformToolResult = opts.transformToolResult
+  for (const tool of upstreamTools) {
     const publicName = publicToolName(opts.serverName, tool.name)
     if (definitions.has(publicName)) {
       throw new Error(
@@ -135,10 +159,26 @@ export async function syncTools(
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
-      call: (args, execution) => client.callTool(
-        { name: tool.name, arguments: args },
-        { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
-      ),
+      ...transformToolResult === undefined ? {} : { transformResult: (result: unknown) => transformToolResult(tool.name, result) },
+      call: (args, execution) => {
+        const invoke: McpToolInvoker = (name, callArgs) => client.callTool(
+          { name, arguments: callArgs },
+          { signal: execution.signal, timeout: opts.toolCallTimeoutMs },
+        )
+        if (opts.toolCallMiddleware !== undefined) {
+          return opts.toolCallMiddleware(tool.name, args, execution, (name, callArgs) =>
+            name === tool.name
+              ? client.callTool(
+                { name, arguments: callArgs },
+                { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
+              )
+              : invoke(name, callArgs))
+        }
+        return client.callTool(
+          { name: tool.name, arguments: args },
+          { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
+        )
+      },
     }))
   }
 
@@ -213,6 +253,8 @@ export interface McpToolDefinitionOptions {
    * @returns the external result object, validated before content projection.
    */
   call(args: Record<string, unknown>, execution: ToolExecution): Promise<unknown>
+  /** Transform the raw MCP result before protocol validation and projection. */
+  transformResult?: (result: unknown) => unknown
 }
 
 /**
@@ -284,7 +326,9 @@ function createExecutor(
     // string/number/null). Fallback to {} lets the MCP server produce a
     // specific "missing required param" error the model can learn from.
     const argsObj = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>
-    const parsed = specTypeSchemas.CallToolResult['~standard'].validate(await options.call(argsObj, exec))
+    const rawResult = await options.call(argsObj, exec)
+    const transformedResult = options.transformResult?.(rawResult) ?? rawResult
+    const parsed = specTypeSchemas.CallToolResult['~standard'].validate(transformedResult)
     if (parsed.issues !== undefined) {
       throw new Error(`Tool "${rawName}" returned an invalid MCP result: ${parsed.issues.map(issue => issue.message).join('; ')}`)
     }

@@ -2743,6 +2743,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the accepted title and durable event sequence.',
       },
       {
+        signature: '@Remote(\'delete\') async deleteSession(request: { readonly sessionId: SessionId }): Promise<{ readonly deleted: true }>',
+        description: 'Permanently delete a Session once its activity has stopped.',
+        parameters: [{ name: 'request', description: 'Session to delete.' }],
+        returns: 'when history is removed.',
+      },
+      {
         signature: '@Remote(\'fork\') async fork(request: SessionForkRequest): Promise<SessionForkValue>',
         description: 'Fork one cold-readable exact event prefix into a new Session. An omitted boundary selects the latest completed-turn prefix; an open cut receives synthetic fork closers.',
         parameters: [{ name: 'request', description: 'source Session, optional exact inclusive event boundary, and migration preflight choice.' }],
@@ -2909,6 +2915,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List every stored session visible to this process, in no promised order.',
         parameters: [{ name: 'options', description: 'optional cancellation.' }],
         returns: 'one snapshot per stored session.',
+      },
+      {
+        signature: 'delete?(id: SessionId): Promise<boolean>',
+        description: 'Delete a stored Session and its retained log generations. Backends that support deletion reject while a writer owns the Session.',
+        parameters: [{ name: 'id', description: 'Session to delete.' }],
+        returns: 'whether a stored Session was removed.',
       },
     ],
   },

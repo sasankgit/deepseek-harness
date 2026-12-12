@@ -235,6 +235,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const validateModels = (value: unknown): DeepSeekModelsValidationFailure | ReasoningEffortsFailure | undefined =>
     validateDeepSeekModels(value) ?? (editsReasoning ? validateReasoningEfforts(value) : undefined)
   const modelFailure = validateModels(schema.getPath(draft, ['models']))
+  const isOpenRouter = layout === 'pi-ai' && props.provider === 'openrouter'
+  const routing = isOpenRouter ? stringAt(draft, 'openRouterModelMode') : undefined
+  const openRouterMode = routing === 'single' || routing === 'fallback' ? routing : undefined
+  const modelCount = modelDrafts(schema.getPath(draft, ['models'])).length
+  const invalidMode = openRouterMode === 'single' ? modelCount !== 1
+    : openRouterMode === 'fallback' && modelCount < 2
   const keyFailure = apiKeyFailure(keyDraft)
   // What a probe or a write must carry: the typed key with paste whitespace
   // removed. A blank field yields an empty string, which both call sites read
@@ -250,6 +256,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // an edited-but-unsaved endpoint, and a key typed but not yet stored.
   const probeApi = stringAt(draft, 'api') ?? stringAt(fallback, 'api')
   const probeBaseURL = stringAt(draft, 'baseURL') ?? stringAt(fallback, 'baseURL')
+    ?? (openRouterMode === undefined ? undefined : props.defaultBaseURL)
   const probe = {
     settingsNs: namespace.ns,
     // Naming the route lets an adapter that already describes it answer from
@@ -437,7 +444,21 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
             {shownKeyFailure === undefined ? null : <p className={styles['error']}>{t(shownKeyFailure)}</p>}
           </div>}
-        {props.credentialOnly === true ? null : <details className={styles['customized']}>
+        {isOpenRouter && props.credentialOnly !== true ? (
+          <label className={styles['field']}>
+            <span className={styles['fieldLabel']}>{t('openRouterMode')}</span>
+            <select className={`${styles['input']} ${styles['selectInput']}`} value={openRouterMode ?? ''} disabled={disabled || listBusy}
+              onChange={(event) => { setField('openRouterModelMode', event.target.value) }}>
+              <option value="">{t('openRouterCatalog')}</option>
+              <option value="single">{t('openRouterSingle')}</option>
+              <option value="fallback">{t('openRouterFallback')}</option>
+            </select>
+            {openRouterMode === undefined ? null : <span className={styles['advancedHint']}>
+              {t(openRouterMode === 'single' ? 'openRouterSingleHint' : 'openRouterFallbackHint')}
+            </span>}
+          </label>
+        ) : null}
+        {props.credentialOnly === true ? null : <details open={openRouterMode === undefined ? undefined : true} className={styles['customized']}>
           <summary className={styles['customizedSummary']}>{t('customized')}</summary>
           <div className={styles['customizedBody']}>
             {/* The name and the protocol are the create card's two remaining
@@ -531,6 +552,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                   reasoningLevels={reasoningLevels}
                   defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
                   probe={probe}
+                  selection={openRouterMode}
                   probeBlocked={keyFailure}
                   operations={operations}
                   onBusyChange={setListBusy}
@@ -569,7 +591,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
         t={t}
         busy={busy}
         submitDisabled={disabled || layout === 'unknown'
-          || (props.credentialOnly !== true && modelFailure !== undefined)
+          || (props.credentialOnly !== true && (modelFailure !== undefined || invalidMode))
           || shownKeyFailure !== undefined
           || (props.credentialRequired === true && keyValue.length === 0)}
         submitLabelKey={props.submitLabelKey ?? 'apply'}

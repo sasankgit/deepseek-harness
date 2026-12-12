@@ -436,6 +436,18 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
+   * Permanently delete a Session once its activity has stopped.
+   * @param request - Session to delete.
+   * @returns when history is removed.
+   */
+  @Remote('delete')
+  async deleteSession(request: { readonly sessionId: SessionId }): Promise<{ readonly deleted: true }> {
+    await this.commands.deleteSession(request.sessionId)
+    this.ctx.emit('api-session/removed', request.sessionId)
+    return { deleted: true }
+  }
+
+  /**
    * Fork one cold-readable exact event prefix into a new Session. An omitted
    * boundary selects the latest completed-turn prefix; an open cut receives
    * synthetic fork closers.

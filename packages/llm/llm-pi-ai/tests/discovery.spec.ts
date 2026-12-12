@@ -74,6 +74,20 @@ async function harness(): Promise<Context> {
 }
 
 describe('catalog-route model discovery', () => {
+  it('offers tool-capable models from the live OpenRouter listing', async () => {
+    const architecture = { input_modalities: ['text', 'image'], output_modalities: ['text'] }
+    const server = await listingServer({ body: JSON.stringify({ data: [
+      { id: 'example/agent:free', architecture, supported_parameters: ['tools'] },
+      { id: 'example/plain', architecture, supported_parameters: [] },
+      { id: 'example/audio', architecture: { ...architecture, output_modalities: ['audio'] },
+        supported_parameters: ['tools'] },
+    ] }) })
+    const ctx = await harness()
+    await expect(ctx.llm.discoverModels('llm-pi-ai', { provider: 'openrouter', baseURL: server.url }))
+      .resolves.toEqual([{ id: 'example/agent:free', name: 'example/agent:free', inputModalities: ['text', 'image'] }])
+    expect(server.paths).toEqual(['/models'])
+  })
+
   it('includes the installed model input types for vision models', async () => {
     const ctx = await harness()
     const models = await ctx.llm.discoverModels('llm-pi-ai', { provider: 'openai' })

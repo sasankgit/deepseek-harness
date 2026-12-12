@@ -12,6 +12,9 @@ import {
 import { openSettings, saveFailureShot, ZH_BROWSER_LOCALE } from './support.ts'
 
 const EXPECTED = fileURLToPath(new URL('./expected/models-settings-recovery/stored-error.expected.md', import.meta.url))
+const OPENROUTER_ROUTING_EXPECTED = fileURLToPath(
+  new URL('./expected/models-settings-recovery/openrouter-routing.expected.md', import.meta.url),
+)
 const FAILURE = 'llm-pi-ai: provider "openrouter" model "111" needs an api; '
   + 'the installed catalog does not describe it, so set the route\'s api to the wire protocol its endpoint speaks'
 const CUSTOM_FAILURE = 'llm-pi-ai: provider "acme-gateway" model "custom-model" needs an api; '
@@ -53,6 +56,17 @@ describe('web e2e: repairs a stored provider after catalog drift', () => {
         if (home !== undefined) await rm(home, { recursive: true, force: true })
       }
     }
+  })
+
+  it('shows the OpenRouter fallback settings with the draft model list', async () => {
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await dialog.getByRole('button', { name: '编辑 openrouter', exact: true }).click()
+    await dialog.getByRole('combobox', { name: '模型路由', exact: true }).selectOption('fallback')
+    await dialog.getByText('至少选择两个模型。OpenRouter 会按列表顺序尝试。', { exact: true }).waitFor()
+    expect(await dialog.getByRole('button', { name: '保存', exact: true }).isDisabled()).toBe(true)
+    const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await compareOrRefreshGolden(OPENROUTER_ROUTING_EXPECTED, snapshot, webSnapshotMode())
   })
 
   it('shows the failed provider beside healthy providers and keeps the add action usable', async () => {

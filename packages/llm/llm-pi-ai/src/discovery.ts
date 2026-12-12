@@ -85,6 +85,8 @@ interface ListingEntry {
   maxTokens?: unknown
   limit?: ListingLimit | null
   top_provider?: ListingTopProvider | null
+  architecture?: { input_modalities?: unknown; output_modalities?: unknown } | null
+  supported_parameters?: unknown
 }
 
 /** A positive integer field of a listing entry, or `undefined` when absent or unusable. */
@@ -178,7 +180,7 @@ async function readBounded(response: Response, url: string): Promise<string> {
  * a working endpoint's catalog. Missing names fall back to the adopted id so
  * the Web form receives a complete human-readable row.
  */
-function readListing(body: unknown): LlmDiscoveredModel[] {
+function readListing(body: unknown, openRouter: boolean): LlmDiscoveredModel[] {
   const listing = body as { data?: unknown; models?: unknown } | null
   const data = listing?.data
   let listed: { readonly key?: string; readonly raw: unknown }[]
@@ -203,6 +205,12 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
     const entry = raw as ListingEntry | null
     const id = label(key, entry?.id)
     if (id === undefined) continue
+    const input = entry?.architecture?.input_modalities
+    const output = entry?.architecture?.output_modalities
+    const parameters = entry?.supported_parameters
+    if (openRouter && (!Array.isArray(input) || !input.includes('text')
+      || !Array.isArray(output) || !output.includes('text')
+      || !Array.isArray(parameters) || !parameters.includes('tools'))) continue
     const name = label(entry?.name, entry?.display_name, entry?.displayName) ?? id
     const contextWindow = capacity(
       entry?.contextWindow,
@@ -223,6 +231,7 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
       id,
       name,
       ...contextWindow === undefined ? {} : { contextWindow },
+      ...openRouter ? { inputModalities: Array.isArray(input) && input.includes('image') ? ['text', 'image'] : ['text'] } : {},
       ...maxTokens === undefined ? {} : { maxTokens },
     })
   }
@@ -274,7 +283,8 @@ export async function discoverModels(
   // entries carry context windows and output caps no listing endpoint reports.
   if (request.provider !== undefined) {
     const installed = catalogModels(request.provider)
-    if (installed.size > 0) {
+    const liveOpenRouter = request.provider === 'openrouter' && request.baseURL !== undefined
+    if (installed.size > 0 && !liveOpenRouter) {
       return [...installed.values()].map(model => ({
         id: model.id,
         name: model.name,
@@ -359,5 +369,5 @@ export async function discoverModels(
   } catch (error: unknown) {
     throw new LlmError(`${url} did not answer with JSON`, 'DISCOVERY_FAILED', { cause: error })
   }
-  return readListing(body)
+  return readListing(body, request.provider === 'openrouter')
 }

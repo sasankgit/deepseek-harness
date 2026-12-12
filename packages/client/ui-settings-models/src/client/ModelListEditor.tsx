@@ -89,6 +89,8 @@ export interface ModelListEditorProps {
   onReset?: () => void
   /** Endpoint facts for the fetch action. */
   probe: ProbeTarget
+  /** Explicit routing mode controls the selection size. */
+  selection?: 'single' | 'fallback' | undefined
   /**
    * Copy key naming why the fetch action is unavailable, or `undefined` when
    * it is. The card owns this because the key it would send is judged there:
@@ -153,7 +155,7 @@ function adopt(candidate: LlmDiscoveredModel): ModelDraft {
  */
 export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const { models, onChange, probe, operations, t, disabled, onBusyChange } = props
-  const { catalogProvider } = props
+  const { catalogProvider, selection } = props
   const [busy, setBusy] = useState(false)
   useEffect(() => { onBusyChange(busy) }, [busy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
@@ -245,7 +247,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   // removed in one place. A list with no identified model serves the whole
   // catalog or nothing yet, so every candidate starts checked.
   const configuredIds = new Set(models.map(model => textOf(model, 'id')).filter(id => id.length > 0))
-  const pickedByDefault = (id: string): boolean => configuredIds.size === 0 || configuredIds.has(id)
+  const pickedByDefault = (id: string): boolean => selection === 'single'
+    ? id === configuredIds.values().next().value
+    : (selection === undefined && configuredIds.size === 0) || configuredIds.has(id)
   const isPicked = (id: string): boolean => pickedByDefault(id) !== flipped.has(id)
 
   const activeCandidates = candidates ?? []
@@ -255,7 +259,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const removedRows = new Set<number>()
   models.forEach((model, at) => {
     const id = textOf(model, 'id')
-    if (listed.has(id) && !isPicked(id)) removedRows.add(at)
+    if (selection === 'single' ? !listed.has(id) || !isPicked(id) : listed.has(id) && !isPicked(id)) removedRows.add(at)
   })
   // A kept row the user already tuned wins over the provider's own numbers.
   const keptRows = models.filter((_model, at) => !removedRows.has(at))
@@ -265,7 +269,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     .map(adopt)
   // An empty list serves the whole catalog, so emptying a non-empty list
   // would restore every model instead of removing the unchecked ones.
-  const emptiesList = models.length > 0 && keptRows.length === 0 && addedRows.length === 0
+  const pickedCount = keptRows.length + addedRows.length
+  const invalidSelection = selection === 'single' ? pickedCount !== 1
+    : selection === 'fallback' ? pickedCount < 2 : models.length > 0 && pickedCount === 0
 
   const adoptPicked = (): void => {
     onChange([...keptRows, ...addedRows])
@@ -274,6 +280,11 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   }
 
   const toggle = (id: string): void => {
+    if (selection === 'single') {
+      setFlipped(new Set(activeCandidates.filter(candidate =>
+        pickedByDefault(candidate.id) !== (candidate.id === id)).map(candidate => candidate.id)))
+      return
+    }
     setFlipped((current) => {
       const next = new Set(current)
       if (!next.delete(id)) next.add(id)
@@ -401,8 +412,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
             <Button variant="outline" onClick={closePicker}>{t('cancel')}</Button>
             <Button
               variant="outline"
-              disabled={emptiesList}
-              title={emptiesList ? t('fetchKeepOne') : undefined}
+              disabled={invalidSelection}
+              title={invalidSelection ? t(selection === 'fallback' ? 'openRouterFallbackHint'
+                : selection === 'single' ? 'openRouterSingleHint' : 'fetchKeepOne') : undefined}
               onClick={adoptPicked}
             >
               {t('fetchAdopt')}
@@ -419,14 +431,14 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
             aria-label={t('fetchSearch')}
             onChange={(event) => { setCandidateQuery(event.target.value) }}
           />
-          <Button
+          {selection === 'single' ? null : <Button
             variant="ghost"
             size="sm"
             disabled={visibleCandidates.length === 0}
             onClick={toggleVisibleCandidates}
           >
             {t(allVisibleCandidatesPicked ? 'fetchDeselectAll' : 'fetchSelectAll')}
-          </Button>
+          </Button>}
         </div>
         {visibleCandidates.length === 0
           ? <p className={styles['candidateEmpty']} role="status">{t('fetchNoMatches')}</p>
@@ -436,7 +448,8 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
                 <li key={candidate.id} className={styles['candidate']}>
                   <label className={styles['candidateLabel']}>
                     <input
-                      type="checkbox"
+                      type={selection === 'single' ? 'radio' : 'checkbox'}
+                      name={selection === 'single' ? 'openrouter-model' : undefined}
                       checked={isPicked(candidate.id)}
                       onChange={() => { toggle(candidate.id) }}
                     />

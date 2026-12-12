@@ -74,6 +74,35 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it.each(['single', 'fallback'] as const)('sends OpenRouter %s routing to Chat Completions', async (mode) => {
+    const server = await mockServer([{ events: textEvents }])
+    const primary = 'example/primary:free'
+    const backup = 'example/backup:free'
+    const adapter = adapterOf({
+      openrouter: {
+        baseURL: server.url,
+        openRouterModelMode: mode,
+        models: mode === 'single' ? [{ id: primary }] : [{ id: primary }, { id: backup }],
+      },
+    })
+
+    expect((await adapter.listModels('openrouter')).map(model => model.id)).toEqual([primary])
+    const chunks = []
+    for await (const chunk of adapter.stream({ provider: 'openrouter', model: primary, messages: [] })) {
+      chunks.push(chunk)
+    }
+
+    expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: 'hello' })
+    expect(server.requests).toHaveLength(1)
+    if (mode === 'single') {
+      expect(server.requests[0]).toHaveProperty('model', primary)
+      expect(server.requests[0]).not.toHaveProperty('models')
+    } else {
+      expect(server.requests[0]).toHaveProperty('models', [primary, backup])
+      expect(server.requests[0]).not.toHaveProperty('model')
+    }
+  })
+
   it('resolves a catalog model dynamically and uses a private endpoint', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(server.url)

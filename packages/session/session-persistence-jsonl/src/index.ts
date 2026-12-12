@@ -14,7 +14,7 @@ import {
   sessionFormatCatalog,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
+import { open, mkdir, mkdtemp, readdir, realpath, rename, link, lstat, rm, stat, truncate } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
@@ -347,6 +347,52 @@ class JsonlSessionPersistence extends SessionPersistence {
   }
 
   // --- SessionPersistence service API ---
+
+  /**
+   * Remove all generations together from the searchable store under the
+   * Session's writer lease. A failed purge leaves an isolated staging
+   * directory for manual cleanup, logs its path, and rejects.
+   * @param id - Session to delete.
+   * @returns whether a stored Session was removed.
+   */
+  override async delete(id: SessionId): Promise<boolean> {
+    await this.ensureRootEncoding()
+    this.tracker.claimWrite(id)
+    let lease: SessionWriteLease | undefined
+    let staging: string | undefined
+    try {
+      const selected = await this.findLog(id)
+      if (selected === undefined) return false
+      const dir = dirname(selected.sourcePath)
+      if (!(await lstat(dir)).isDirectory()) {
+        throw new Error(`Session "${id}" does not have a regular storage directory`)
+      }
+      lease = await this.acquireLease(id, undefined, dir)
+      const current = await this.resolveGenerationInDirectory(dir)
+      if (current === undefined) return false
+      if (await this.readGenerationHeader(current, id) === undefined) {
+        throw new SessionPersistenceCorruptionError(`Cannot verify the storage directory for Session "${id}"`, {})
+      }
+      staging = await mkdtemp(join(dirname(dir), '.deleted-session-'))
+      await rename(dir, join(staging, 'artifacts'))
+      this.coldLogMemo.delete(id)
+      return true
+    } finally {
+      try {
+        await lease?.release()
+      } finally {
+        this.tracker.releaseClaim(id)
+        if (staging !== undefined) {
+          try {
+            await rm(staging, { recursive: true, force: true })
+          } catch (error: unknown) {
+            this.ctx.logger.warn(`Session "${id}" deletion cleanup failed at "${staging}": ${String(error)}`)
+            throw error
+          }
+        }
+      }
+    }
+  }
 
   /**
    * Create a new stored session and take its write ownership. The session is

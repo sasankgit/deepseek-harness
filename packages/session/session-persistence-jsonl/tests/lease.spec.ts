@@ -155,6 +155,31 @@ const EVENTS = [
 ] as const
 
 describe('cross-process write lock', () => {
+  it('deletes only the requested Session after its writer releases the lease', async () => {
+    const root = await freshRoot()
+    const first = await mount(root)
+    const second = await mount(root)
+    const removed = meta('removed')
+    const retained = meta('retained')
+    const writer = await first.create(removed)
+    await writer.append([...EVENTS])
+    const other = await first.create(retained)
+    await other.append([...EVENTS])
+    await other.close()
+
+    await expect(first.delete!(removed.id)).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    await expect(second.delete!(removed.id)).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    expect(await second.stat(removed.id)).toBeDefined()
+
+    await writer.close()
+    await expect(second.delete!(removed.id)).resolves.toBe(true)
+    await expect(second.delete!(removed.id)).resolves.toBe(false)
+    expect(existsSync(sessionDir(root, removed.cwd, removed.id))).toBe(false)
+    const reopened = await mount(root)
+    await expect(reopened.open(removed.id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    expect((await reopened.list()).map(item => item.header.id)).toEqual([retained.id])
+  })
+
   it('excludes a second instance while the holder is live, and admits it after close', async () => {
     const root = await freshRoot()
     const first = await mount(root)

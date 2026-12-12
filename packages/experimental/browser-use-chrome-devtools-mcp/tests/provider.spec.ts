@@ -15,9 +15,9 @@ it('resolves the installed DevTools CLI and explicitly selects isolated headed o
   const options = vi.mocked(mountSessionMcp).mock.calls[0]![1]
   expect(existsSync(options.args[0]!)).toBe(true)
   expect(options).toMatchObject({ name: 'chrome-devtools-mcp', exclusive: false, command: process.execPath, toolCallTimeoutMs: 456 })
-  expect(options.args.slice(1)).toEqual(['--no-usage-statistics', '--isolated', '--headless=true', '--executable-path', '/custom/chrome'])
+  expect(options.args.slice(1)).toEqual(['--no-usage-statistics', '--no-javascript-evaluation', '--isolated', '--headless=true', '--executable-path', '/custom/chrome'])
   Provider.apply(new Context(), Provider.Config({ mode: 'launch', headless: false }))
-  expect(vi.mocked(mountSessionMcp).mock.calls[1]![1].args.slice(1)).toEqual(['--no-usage-statistics', '--isolated', '--headless=false'])
+  expect(vi.mocked(mountSessionMcp).mock.calls[1]![1].args.slice(1)).toEqual(['--no-usage-statistics', '--no-javascript-evaluation', '--isolated', '--headless=false'])
   expect('default' in Provider).toBe(false)
 })
 
@@ -28,10 +28,21 @@ it.each([
   Provider.apply(new Context(), Provider.Config({ mode: 'attach', endpoint }))
   const options = vi.mocked(mountSessionMcp).mock.calls[0]![1]
   expect(options.exclusive).toBe(true)
-  expect(options.args.slice(1)).toEqual(['--no-usage-statistics', flag, endpoint])
+  expect(options.args.slice(1)).toEqual(['--no-usage-statistics', '--no-javascript-evaluation', flag, endpoint])
 })
 
 it('rejects trailing endpoint garbage before mounting any browser resources', () => {
   expect(() => { Provider.apply(new Context(), Provider.Config({ mode: 'attach', endpoint: 'http://localhost trailing-junk' })) }).toThrow('browser endpoint')
   expect(mountSessionMcp).not.toHaveBeenCalled()
+})
+
+it('admits screenshots and workspace file access only when explicitly configured', () => {
+  Provider.apply(new Context(), Provider.Config({ mode: 'launch' }))
+  expect(vi.mocked(mountSessionMcp).mock.calls[0]![1].allowedTools).not.toContain('take_screenshot')
+  expect(vi.mocked(mountSessionMcp).mock.calls[0]![1].workspaceArgs).toBeUndefined()
+
+  Provider.apply(new Context(), Provider.Config({ mode: 'autoConnect', channel: 'stable', allowedTools: ['take_snapshot', 'take_screenshot'], workspaceFileAccess: true }))
+  const options = vi.mocked(mountSessionMcp).mock.calls[1]![1]
+  expect(options.allowedTools).toEqual(['take_snapshot', 'take_screenshot'])
+  expect(options.workspaceArgs?.('/application/workspace')).toEqual(['--filesystem-root', '/application/workspace'])
 })

@@ -420,6 +420,14 @@ abstract stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<S
  * @returns one snapshot per stored session.
  */
 abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>
+
+/**
+ * Delete a stored Session and its retained log generations. Backends that
+ * support deletion reject while a writer owns the Session.
+ * @param id - Session to delete.
+ * @returns whether a stored Session was removed.
+ */
+delete?(id: SessionId): Promise<boolean>
 ```
 
 Types: [SessionId](core.md)

@@ -19,6 +19,7 @@ import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
+import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
@@ -259,7 +260,7 @@ export class SessionCommandController {
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
-      await this.ctx.agents.create({
+      this.agents.retain(await this.ctx.agents.create({
         sessionId: childId,
         seed,
         inheritedEventCount: SessionLogOffset(boundary + 1),
@@ -272,7 +273,7 @@ export class SessionCommandController {
         },
         agentOptions: { provider, model },
         setup: composition.setup,
-      })
+      }))
     } catch (error) {
       throw new RemoteError(
         'gateway/internal',
@@ -502,6 +503,35 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(error.sessionId)
     }
     throw new RemoteError('gateway/internal', `failed to create session: ${String(error)}`, {})
+  }
+
+  /**
+   * Delete stored conversation history after its work is idle.
+   * @param sessionId - Session to delete.
+   * @returns when removal completes.
+   */
+  async deleteSession(sessionId: SessionId): Promise<void> {
+    const persistence = this.ctx.get('sessionPersistence')
+    if (persistence?.delete === undefined) {
+      throw new RemoteError('session/delete-unavailable', 'This Host does not support Session deletion', { sessionId })
+    }
+    const stored = await persistence.stat(sessionId)
+    if (stored === undefined) return
+    if (stored.header.origin === 'subagent') {
+      throw new RemoteError('session/delete-unavailable', 'Delete the conversation rather than its subagent history', { sessionId })
+    }
+    const activity = await this.ctx.waterfall('workspace/session-activity', { sessionId }, () => Promise.resolve([]))
+    if (activity.length > 0 || !await this.agents.releaseForDeletion(sessionId)) {
+      throw new RemoteError('session/agent-busy', 'Stop the Session’s activity before deleting it', { reason: 'session is active' })
+    }
+    try {
+      await persistence.delete(sessionId)
+    } catch (error: unknown) {
+      if (error instanceof SessionAlreadyOwnedError) {
+        throw new RemoteError('session/writer-held', error.message, { sessionId })
+      }
+      throw error
+    }
   }
 
   private async forkWorkspace(source: SessionHeader): Promise<Workspace | undefined> {

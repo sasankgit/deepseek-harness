@@ -46,6 +46,7 @@ function appendToolStep(
   call: string,
   content: ContentBlock[],
   extra: Record<string, unknown> = {},
+  toolName = 'bash',
 ): number {
   const callId = ToolCallId(call)
   session.append('turn/start', {
@@ -58,14 +59,14 @@ function appendToolStep(
     step: 1,
     message: createMessage({
       role: 'assistant',
-      content: [{ type: 'tool-call', id: callId, name: 'bash', arguments: '{}' }],
+      content: [{ type: 'tool-call', id: callId, name: toolName, arguments: '{}' }],
       source: {
         kind: 'model',
         ...{ provider: MODEL, model: MODEL },
       },
     }),
   }, { surfaceOp: 'append' })
-  session.append('tool/call', { turn, step: 1, callId, name: 'bash', arguments: '{}' })
+  session.append('tool/call', { turn, step: 1, callId, name: toolName, arguments: '{}' })
   const result = session.append('tool/result', {
     turn,
     step: 1,
@@ -78,6 +79,30 @@ function appendToolStep(
 }
 
 describe('tool-result pruning configuration', () => {
+  it('keeps the latest browser snapshot and replaces older snapshots with a stub', () => {
+    const session = Session.create(SessionId('snapshot-retention'))
+    const oldSeq = appendToolStep(session, 1, 'old-snapshot', [{ type: 'text', text: 'old page'.repeat(30) }], {}, 'take_snapshot')
+    const latestSeq = appendToolStep(session, 2, 'latest-snapshot', [{ type: 'text', text: 'latest page'.repeat(30) }], {}, 'mcp__chrome__take_snapshot')
+
+    const failureSeq = appendToolStep(session, 3, 'failed-snapshot', [{ type: 'text', text: 'Page is closed' }], {
+      error: { name: 'Error', code: 'PAGE_CLOSED' },
+    }, 'take_snapshot')
+    const pruner = service()
+    const result = pruner.pruneSession(session)
+    expect(result.pruned.map(entry => entry.originalSeq)).toContain(oldSeq)
+    expect(result.pruned.map(entry => entry.originalSeq)).not.toContain(latestSeq)
+    expect(result.pruned.map(entry => entry.originalSeq)).not.toContain(failureSeq)
+    expect(pruner.pruneSession(session)).toEqual({ pruned: [], charsRemoved: 0 })
+    const oldResult = session.snapshotEvents().filter(event => event.type === 'tool/result' && event.data.message.source.callId === ToolCallId('old-snapshot')).at(-1)
+    const latestResult = session.snapshotEvents().filter(event => event.type === 'tool/result' && event.data.message.source.callId === ToolCallId('latest-snapshot')).at(-1)
+    expect(oldResult?.type === 'tool/result' ? session.deriveEventMessage(oldResult)?.content ?? [] : []).toEqual([
+      { type: 'text', text: '[Earlier snapshot omitted; take a fresh snapshot if needed.]' },
+    ])
+    expect(latestResult?.type === 'tool/result' ? session.deriveEventMessage(latestResult)?.content ?? [] : []).toEqual([
+      { type: 'text', text: 'latest page'.repeat(30) },
+    ])
+  })
+
   it('preserves a logged image offload when pruning the same result later', () => {
     const session = Session.create(SessionId('prune-offloaded'), undefined, undefined, undefined, [imageOffloadProjection])
     const seq = appendToolStep(session, 1, 'shot', [
@@ -102,7 +127,7 @@ describe('tool-result pruning configuration', () => {
     raw.headChars = 1
     expect(resolved).toEqual({ thresholdChars: 100, headChars: 20, tailChars: 10 })
     expect(Object.isFrozen(resolved)).toBe(true)
-    expect(DEFAULTS).toEqual({ thresholdChars: 8192, headChars: 4096, tailChars: 1024 })
+    expect(DEFAULTS).toEqual({ thresholdChars: 8000, headChars: 4000, tailChars: 1000 })
     expect(Object.isFrozen(DEFAULTS)).toBe(true)
   })
 

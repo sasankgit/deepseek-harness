@@ -23,6 +23,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import Commands from '@deepseek-ai/dsh-commands'
 import { expect, vi } from 'vitest'
 import type { BrowserMcpConfig } from '../src/mcp.ts'
 
@@ -31,14 +32,15 @@ export async function verifyMcpBrowser(
   namespace: string,
   navigate: { name: string; arguments(url: string): Record<string, unknown> },
   mode: 'launch' | 'attach',
+  chromeFiles?: { workspaceFileAccess: true; allowedTools: string[] },
 ): Promise<void> {
   const executable = process.env.DSH_BROWSER_EXECUTABLE!
   const root = await mkdtemp(join(tmpdir(), 'dsh-browser-upstream-'))
   const observed = new Set<string>()
   const server = createServer((request, response) => {
     observed.add(request.url!)
-    response.writeHead(200, { 'Content-Type': 'text/html' })
-    response.end('<!doctype html><title>DSH browser fixture</title><h1>Browser integration works</h1>')
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end('<!doctype html><title>DSH browser fixture</title><h1>Browser integration works</h1><input type="file" aria-label="Résumé">')
   })
   const ctx = new Context()
   let external: ReturnType<typeof spawn> | undefined
@@ -62,10 +64,10 @@ export async function verifyMcpBrowser(
     const modules = new Map<string, unknown>([
       ['browserUse', BrowserUse], ['prompt', SystemPrompt], ['tools', Tools], ['toolExecutor', NativeToolExecutor], ['llm', Llm],
       ['sessions', Sessions], ['agents', Agents], ['loop', AgentLoop], ['projections', Projections], ['browser', provider],
-      ['fs', LocalFileSystem], ['workingDirectory', WorkingDirectory],
+      ['fs', LocalFileSystem], ['workingDirectory', WorkingDirectory], ['commands', Commands],
     ])
     const configPath = join(root, 'cordis.yml')
-    await writeFile(configPath, JSON.stringify([...modules.keys()].map(name => ({ id: name, name, config: name === 'loop' ? { agents: [] } : name === 'browser' ? browserConfig : {} }))))
+    await writeFile(configPath, JSON.stringify([...modules.keys()].map(name => ({ id: name, name, config: name === 'loop' ? { agents: [] } : name === 'browser' ? { ...browserConfig, ...chromeFiles } : {} }))))
     ctx.baseUrl = pathToFileURL(root).href + '/'
     await ctx.plugin(Loader)
     ctx.loader.builtins.include = Include
@@ -88,6 +90,33 @@ export async function verifyMcpBrowser(
     expect(result.isError, JSON.stringify(result.content)).toBe(false)
     expect(observed.has(`/${namespace}-${mode}`)).toBe(true)
     expect(result.content.length).toBeGreaterThan(0)
+    if (chromeFiles !== undefined) {
+      const pageLine = result.content.flatMap(block => block.type === 'text' ? block.text.split('\n') : [])
+        .find(line => line.includes(url))
+      const pageId = Number(pageLine?.match(/^(\d+):/u)?.[1])
+      expect(pageId).toBeGreaterThanOrEqual(0)
+      const call = (name: string, args: Record<string, unknown>) => executeToolFixture(ctx, {
+        agent: owner.agent,
+        name: `mcp__${namespace}__${name}`,
+        arguments: { ...args, pageId },
+        callId: ToolCallId(name),
+        signal: new AbortController().signal,
+      })
+      const shotPath = join(root, 'posting.png')
+      const shot = await call('take_screenshot', { filePath: shotPath, format: 'png' })
+      expect(shot.isError, JSON.stringify(shot.content)).toBe(false)
+      expect((await readFile(shotPath)).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+
+      const snapshot = await call('take_snapshot', { verbose: true })
+      const text = snapshot.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+      const uid = text.match(/uid=([\w.-]+)\s+[^\n]*"Résumé"/u)?.[1]
+      expect(uid, text).toBeDefined()
+      const resume = join(root, 'fixture-resume.txt')
+      await writeFile(resume, 'Synthetic résumé.')
+      const uploaded = await call('upload_file', { uid, filePaths: [resume] })
+      expect(uploaded.isError, JSON.stringify(uploaded.content)).toBe(false)
+      expect(uploaded.content).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining('fixture-resume.txt') })]))
+    }
     await owner.dispose()
     expect(ctx.tools.schemas(owner.agent)).toEqual([])
     if (browserConfig.mode === 'attach') {

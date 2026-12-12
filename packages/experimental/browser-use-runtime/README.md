@@ -37,6 +37,10 @@ A busy attachment skips startup permanently for that live activation while its o
 
 Callers can inspect prompt assembly and scoped tool definitions after awaited Agent creation or resume completes.
 
+Chrome DevTools returns compact inline snapshots with control UIDs, field states, headings, option summaries, and validation messages. Compact output is capped at 6,000 characters. Set `verbose: true` for full inline evidence. A `filePath` request receives the server's file acknowledgement. Dropdown recovery uses the page targeted by the original call and verifies the selected value.
+
+While a browser is connected, the system prompt supplies the shared browser rules. Repeated clicks or fills of one uid stop after three calls in a task, or after two consecutive failures, with a `STOP` result that lets the model continue other fields. After navigation, `control/<hostname>.txt` is appended once per Session when present, limited to 40 lines.
+
 Browser tools and resource requests targeting this server use the same queue and require the calling Session's own connection. Ownership errors report the requested Session and any connected browser-owner Session IDs; calls without a live Session are identified separately. Other MCP servers remain usable. Inherited server instructions are omitted without ownership; the shared server-name inventory keeps its normal scope behavior.
 
 -----
@@ -70,8 +74,6 @@ The [MCP helper](src/mcp.ts) connects within serial `agent/created`; [AgentLoop]
 ## Model Experience
 
 Indirectly, through provider-owned browser tools discovered before model request assembly and through [working-directory recovery](../../session/working-directory/README.md); providers and the MCP client own tool descriptions, schemas, results, and image behavior, while the directory service owns directory context.
-
-For an active browser Session, the runtime adds resume-upload guidance: identify the current upload-control uid regardless of its label, use `upload_file` directly with an absolute resume path, and check the project’s `info.yaml` for `resume_path` if the path is not in context. The model must not click the control; if the tool or path is unavailable, it must say what is missing. After upload, it must verify the file and any auto-filled fields.
 
 #### KV Cache effect
 

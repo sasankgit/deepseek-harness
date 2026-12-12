@@ -156,6 +156,13 @@ function profileOptions(
   }
 }
 
+/** Remove the SDK-generated limit from a Chat Completions payload. */
+function omitCompletionLimit(payload: unknown): void {
+  if (typeof payload !== 'object' || payload === null) return
+  Reflect.deleteProperty(payload, 'max_tokens')
+  Reflect.deleteProperty(payload, 'max_completion_tokens')
+}
+
 /**
  * The profile default this exact model can actually take, for DESCRIBING it.
  * A configured level the model does not support yields none rather than
@@ -344,7 +351,9 @@ export class PiAiAdapter extends LlmAdapter {
         if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return []
         throw error
       }
-      return snapshot.models.getModels(provider).map(model => ({
+      const primary = profile.fallbackModels?.[0]
+      const models = snapshot.models.getModels(provider)
+      return models.filter(model => primary === undefined || model.id === primary).map(model => ({
         provider,
         id: model.id,
         name: model.name,
@@ -455,10 +464,21 @@ export class PiAiAdapter extends LlmAdapter {
             maxBytes: profile.requestImageMaxBytes,
           },
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
+      const fallback = profile.fallbackModels?.[0] === model.id ? profile.fallbackModels : undefined
+      const omitLimit = profile.omitImplicitMaxTokens === true && options.maxTokens === undefined
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+        ...omitLimit || fallback !== undefined
+          ? { onPayload: (payload: unknown) => {
+            if (omitLimit) omitCompletionLimit(payload)
+            if (fallback !== undefined && typeof payload === 'object' && payload !== null) {
+              Reflect.deleteProperty(payload, 'model')
+              Reflect.set(payload, 'models', fallback)
+            }
+          } }
+          : {},
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),

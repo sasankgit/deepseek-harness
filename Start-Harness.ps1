@@ -1,3 +1,5 @@
+param([switch]$JobApplication)
+
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
@@ -27,6 +29,9 @@ finally {
 }
 
 if ($portIsBusy) {
+    if ($JobApplication) {
+        throw 'Port 3081 is occupied. Stop the existing Harness before enabling the job application preset.'
+    }
     if (Test-Path -LiteralPath $urlFile) {
         $existingUrl = (Get-Content -LiteralPath $urlFile -Raw).Trim()
         if ($existingUrl -match '^http://127\.0\.0\.1:3081/\?token=[A-Za-z0-9_-]+$') {
@@ -87,7 +92,11 @@ try {
     $previousErrorActionPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $pnpmCommand.Source dsh web --port 3081 2>&1 | ForEach-Object {
+        $harnessArgs = @('dsh', 'web', '--port', '3081')
+        if ($JobApplication) {
+            $harnessArgs += @('--patch', (Join-Path $root 'apps/web/job-application.overlay.yml'))
+        }
+        & $pnpmCommand.Source @harnessArgs 2>&1 | ForEach-Object {
             $line = "$_"
             Write-Output $line
             if ($line -match '(http://127\.0\.0\.1:3081/\?token=[A-Za-z0-9_-]+)') {

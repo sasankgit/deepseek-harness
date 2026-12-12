@@ -37,6 +37,10 @@ MCP 提供方使用 `@deepseek-ai/dsh-experimental-browser-use-runtime/mcp` 中�
 
 调用方在等待 Agent 创建或恢复完成后，即可检查提示词组装和作用域工具定义。
 
+Chrome DevTools 返回紧凑的内联快照，保留控件 UID、字段状态、标题、选项摘要和验证消息。紧凑输出上限为 6,000 个字符。设置 `verbose: true` 可获取完整内联快照。指定 `filePath` 时，服务器返回文件写入确认。下拉选项恢复在原调用的目标页面执行，并核验选中的值。
+
+浏览器连接期间，系统提示词会说明紧凑快照、一次 `fill_form` 填写所有必填项、使用准确文本填写下拉框且不点击、处理验证错误、uid 更新以及有歧义的文本框标签。简历上传使用 `upload_file` 和任务上下文或 `info.yaml` 中的绝对路径，并在上传后核验。
+
 指向此服务器的浏览器工具调用与资源请求使用同一队列，且要求调用 Session 自己拥有连接。所有权错误会报告请求的 Session 和已连接浏览器所有者的 Session ID；没有实时 Session 的调用会单独说明。其他 MCP 服务器仍可使用。没有所有权时会省略继承的服务器指导；共享服务器名称目录保留常规作用域行为。
 
 -----
@@ -70,8 +74,6 @@ MCP 提供方使用 `@deepseek-ai/dsh-experimental-browser-use-runtime/mcp` 中�
 ## 模型体验
 
 通过在模型请求组装前发现的提供方浏览器工具，以及[工作目录恢复](../../session/working-directory/README.zh.md)间接影响模型；提供方与 MCP 客户端拥有工具描述、schema、结果与图像行为，目录服务拥有目录上下文。
-
-浏览器 Session 处于活动状态时，运行时会提示模型处理简历上传：识别当前上传控件 uid（不论控件标签是什么），使用绝对简历路径直接调用 `upload_file`，并在上下文没有路径时检查项目 `info.yaml` 的 `resume_path`。模型不得点击控件；缺少工具或路径时须说明情况。上传后须核实文件状态和自动填充字段。
 
 #### KV Cache 影响
 

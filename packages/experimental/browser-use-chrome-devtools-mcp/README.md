@@ -33,7 +33,25 @@ Mount both entries before creating or resuming a Session, in a profile compositi
   config:
     mode: launch
     headless: true
+    allowedTools:
+      - take_snapshot
+      - click
+      - fill
+      - fill_form
+      - upload_file
+      - press_key
+      - type_text
+      - hover
+      - wait_for
+      - handle_dialog
+      - navigate_page
+      - new_page
+      - select_page
+      - list_pages
+      - close_page
 ```
+
+`allowedTools` selects the exact upstream tools registered for the model. Add `take_screenshot` to capture a posting. The server disables caller-provided JavaScript, including navigation scripts.
 
 Use `mode: attach` and set `endpoint` to an HTTP(S) debugging URL or WS(S) browser endpoint to operate an existing browser. The new live Session claims the attachment during initialization and retains it until unloading. If the attachment is busy, that activation continues without this browser and does not retry on later turns. After release, a newly created or resumed activation can acquire it. Direct calls from another Session fail. Cleanup disconnects and leaves the external browser and its pages running.
 
@@ -57,6 +75,8 @@ Chrome asks to allow each connection. Approving gives that Session control of th
 | `endpoint` | required for attach | Existing browser debugging endpoint |
 | `channel` | required for autoConnect | Chrome channel: `stable`, `beta`, `dev`, or `canary` |
 | `toolCallTimeoutMs` | MCP client default | Per-call timeout in milliseconds |
+| `allowedTools` | Browser interaction allowlist | Exact upstream names, in the order used when registering model-facing tools |
+| `workspaceFileAccess` | `false` | Use the Session's startup directory as the allowed root for uploads and captures |
 
 The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-experimental-browser-use-chrome-devtools-mcp) lists accepted fields. The profile or preset selects the browser mode.
 

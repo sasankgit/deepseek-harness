@@ -143,6 +143,21 @@ it.each([false, true])('keeps workspace and archived search actions reachable wi
   await restore.waitFor({ state: 'detached' })
   await activate(result)
   await expect.poll(() => row.getAttribute('aria-selected')).toBe('true')
+
+  if (!hasTouch) await row.hover()
+  await activate(actions)
+  await activate(page.getByRole('menuitem', { name: 'Delete session', exact: true }))
+  const confirmation = page.getByRole('dialog', { name: 'Delete session' })
+  await confirmation.getByText(fixture.title, { exact: false }).waitFor()
+  await activate(confirmation.getByRole('button', { name: 'Cancel', exact: true }))
+  expect(await row.isVisible()).toBe(true)
+
+  if (!hasTouch) await row.hover()
+  await activate(actions)
+  await activate(page.getByRole('menuitem', { name: 'Delete session', exact: true }))
+  await activate(confirmation.getByRole('button', { name: 'Delete session', exact: true }))
+  await row.waitFor({ state: 'detached' })
+  await expect.poll(() => scaffold.ctx.sessionPersistence.stat(id)).toBeUndefined()
 })
 
 it.each([false, true])('keeps actions and focus usable with touch=%s across layout widths', async (hasTouch) => {

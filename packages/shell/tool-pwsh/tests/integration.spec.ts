@@ -13,7 +13,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -33,6 +33,7 @@ const testToolSignal = new AbortController().signal
 // The probe follows the executor's own resolution (Program Files installs on
 // Windows are found even when bare `pwsh` is not on PATH).
 const hasPwsh = spawnSync(resolvePwshPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '$true'], { encoding: 'utf8' }).status === 0
+const hasPython = spawnSync('python', ['--version'], { encoding: 'utf8' }).status === 0
 
 /** Normalize PowerShell's platform line endings (CRLF on Windows, LF elsewhere). */
 const lf = (text: string): string => text.replace(/\r\n/g, '\n')
@@ -106,6 +107,25 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
     }, agent())
     expect(result.isError).toBe(false)
     expect(lf(text(result))).toBe('hello pwsh\n')
+  })
+
+  it.skipIf(!hasPython)('runs the queue helper from the workspace and preserves its files', async () => {
+    const helper = "import sys\nassert sys.argv[1:] == ['pending']\nprint('[]')\n"
+    const helperDir = join(dir, 'sql_db')
+    const helperPath = join(helperDir, 'applications.py')
+    await mkdir(helperDir)
+    await writeFile(helperPath, helper)
+    const result = await call('pwsh', {
+      command: 'python sql_db/applications.py pending',
+      description: 'List pending applications from the tracker',
+    }, agent())
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected queue helper success')
+    expect(result.value).toMatchObject({ kind: 'foreground', exitCode: 0 })
+    expect(JSON.parse(text(result))).toEqual([])
+    expect(await readFile(helperPath, 'utf8')).toBe(helper)
+    expect((await readdir(dir)).sort()).toEqual(['greeting.txt', 'sql_db'])
+    expect(await readdir(helperDir)).toEqual(['applications.py'])
   })
 
   it('a per-call timeout kills the run and reports the timed-out marker, not an error', async () => {

@@ -2,6 +2,12 @@
 
 /** English strings (the key-set source of truth for this pair). */
 export const en = {
+  openRouterMode: 'Model routing',
+  openRouterCatalog: 'Choose in chat',
+  openRouterSingle: 'Single model',
+  openRouterFallback: 'Fallback chain',
+  openRouterSingleHint: 'Choose one model from OpenRouter’s catalog.',
+  openRouterFallbackHint: 'Choose at least two models. OpenRouter tries them from top to bottom.',
   nav: 'Models',
   deepSeekAccount: 'DeepSeek Account',
   title: 'Models',
@@ -146,6 +152,12 @@ export type ModelsKey = keyof typeof en
 
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
+  openRouterMode: '模型路由',
+  openRouterCatalog: '在对话中选择',
+  openRouterSingle: '单一模型',
+  openRouterFallback: '备用模型链',
+  openRouterSingleHint: '从 OpenRouter 的目录中选择一个模型。',
+  openRouterFallbackHint: '至少选择两个模型。OpenRouter 会按列表顺序尝试。',
   nav: '模型',
   deepSeekAccount: 'DeepSeek 账号',
   title: '模型',
@@ -287,6 +299,12 @@ export const zh: { [Key in keyof typeof en]: string } = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  openRouterMode: 'モデルルーティング',
+  openRouterCatalog: 'チャットで選択',
+  openRouterSingle: '単一モデル',
+  openRouterFallback: 'フォールバックチェーン',
+  openRouterSingleHint: 'OpenRouter のカタログからモデルを 1 つ選択します。',
+  openRouterFallbackHint: 'モデルを 2 つ以上選択します。OpenRouter は上から順に試します。',
   'nav': 'モデル',
   'deepSeekAccount': 'DeepSeekアカウント',
   'title': 'モデル',
@@ -428,6 +446,12 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  openRouterMode: 'Enrutamiento de modelos',
+  openRouterCatalog: 'Elegir en el chat',
+  openRouterSingle: 'Un solo modelo',
+  openRouterFallback: 'Cadena de respaldo',
+  openRouterSingleHint: 'Elige un modelo del catálogo de OpenRouter.',
+  openRouterFallbackHint: 'Elige al menos dos modelos. OpenRouter los prueba de arriba abajo.',
   nav: 'Modelos',
   deepSeekAccount: 'Cuenta DeepSeek',
   title: 'Modelos',
@@ -569,6 +593,12 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  openRouterMode: 'Routage des modèles',
+  openRouterCatalog: 'Choisir dans le chat',
+  openRouterSingle: 'Modèle unique',
+  openRouterFallback: 'Chaîne de secours',
+  openRouterSingleHint: 'Choisissez un modèle dans le catalogue OpenRouter.',
+  openRouterFallbackHint: 'Choisissez au moins deux modèles. OpenRouter les essaie de haut en bas.',
   nav: 'Modèles',
   deepSeekAccount: 'Compte DeepSeek',
   title: 'Modèles',
@@ -710,6 +740,12 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  openRouterMode: 'Modellrouting',
+  openRouterCatalog: 'Im Chat auswählen',
+  openRouterSingle: 'Einzelnes Modell',
+  openRouterFallback: 'Fallback-Kette',
+  openRouterSingleHint: 'Wähle ein Modell aus dem OpenRouter-Katalog.',
+  openRouterFallbackHint: 'Wähle mindestens zwei Modelle. OpenRouter versucht sie von oben nach unten.',
   nav: 'Modelle',
   deepSeekAccount: 'DeepSeek-Konto',
   title: 'Modelle',
@@ -851,6 +887,12 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  openRouterMode: 'Маршрутизация моделей',
+  openRouterCatalog: 'Выбор в чате',
+  openRouterSingle: 'Одна модель',
+  openRouterFallback: 'Цепочка резервных моделей',
+  openRouterSingleHint: 'Выберите одну модель из каталога OpenRouter.',
+  openRouterFallbackHint: 'Выберите не менее двух моделей. OpenRouter пробует их сверху вниз.',
   nav: 'Модели',
   deepSeekAccount: 'DeepSeek Аккаунт',
   title: 'Модели',
@@ -992,6 +1034,12 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  openRouterMode: 'Roteamento de modelos',
+  openRouterCatalog: 'Escolher no chat',
+  openRouterSingle: 'Modelo único',
+  openRouterFallback: 'Cadeia de alternativas',
+  openRouterSingleHint: 'Escolha um modelo do catálogo da OpenRouter.',
+  openRouterFallbackHint: 'Escolha pelo menos dois modelos. A OpenRouter os testa de cima para baixo.',
   nav: 'Modelos',
   deepSeekAccount: 'DeepSeek Conta',
   title: 'Modelos',

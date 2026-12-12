@@ -1,0 +1,57 @@
+- dialog "设置":
+  - text: 设置
+  - navigation:
+    - button "通用设置"
+    - button "模型"
+    - button "内置插件"
+    - button "Agent 预设"
+  - button "打开配置文件"
+  - button "关闭"
+  - heading "模型" [level=2]
+  - paragraph: 填入各提供商的 API 密钥即可使用其模型。
+  - list:
+    - listitem:
+      - text: openrouter
+      - button "编辑 openrouter": 编辑
+      - button "删除 openrouter": 删除
+      - alert: "llm-pi-ai: provider \"openrouter\" model \"111\" needs an api; the installed catalog does not describe it, so set the route's api to the wire protocol its endpoint speaks"
+      - text: openrouter API 密钥
+      - button "认证说明": "?"
+      - textbox "API 密钥":
+        - /placeholder: 留空使用环境认证（OPENROUTER_API_KEY）
+      - paragraph: 未检测到环境变量。请填写 API 密钥，或设置环境变量 OPENROUTER_API_KEY。
+      - text: 模型路由
+      - combobox "模型路由 至少选择两个模型。OpenRouter 会按列表顺序尝试。":
+        - option "在对话中选择"
+        - option "单一模型"
+        - option "备用模型链" [selected]
+      - text: 至少选择两个模型。OpenRouter 会按列表顺序尝试。
+      - group:
+        - text: 自定义设置 API 地址
+        - textbox "API 地址":
+          - /placeholder: https://openrouter.ai/api/v1
+        - region "模型目录":
+          - text: 模型目录 已自定义模型目录
+          - button "恢复默认模型"
+          - button "获取可用模型"
+          - button "调整模型顺序 1"
+          - textbox "模型 ID 1":
+            - /placeholder: 模型 ID
+            - text: "111"
+          - button "模型选项 1"
+          - button "删除模型 1"
+          - textbox "显示名称 1":
+            - /placeholder: 显示名称
+          - button "添加模型"
+      - button "取消"
+      - button "保存" [disabled]
+    - listitem:
+      - text: zai
+      - button "编辑 zai": 编辑
+      - button "删除 zai": 删除
+    - listitem:
+      - text: acme-gateway 自定义
+      - button "编辑 acme-gateway": 编辑
+      - button "删除 acme-gateway": 删除
+      - alert: "llm-pi-ai: provider \"acme-gateway\" model \"custom-model\" needs an api; the installed catalog does not describe it, so set the route's api to the wire protocol its endpoint speaks"
+  - button "添加模型提供商"

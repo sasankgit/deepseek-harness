@@ -106,6 +106,10 @@ pnpm run dev:web | dev:desktop  # build:artifacts, then launch; Web also rebuild
 make web|dev-web|desktop|dev-desktop|build  # the same commands; ARGS='--no-open' forwards options
 ```
 
+## Browser task instructions
+
+Browser rules: act like a user. Read with take_snapshot, act with click and fill only. Snapshots are compact: `uid role "label" = value`. Fill all empty required fields in one fill_form call. For dropdowns use fill with the exact option text; if it returns FAILED or options, pick an option uid and click it, then confirm the field shows the value. If a click doesn't register, try press_key (ArrowDown, Enter), then hover and click. If the same step fails twice, or you get STOP, skip that field, continue, and list it at the end under 'Fields I could not set'. evaluate_script does not exist. Never click final submit; stop and ask me to review. Only touch tabs you opened. Chrome tools are normal tools, not resources.
+
 ### Host sandbox failures
 
 If a required `gh`, `pnpm`, build, test, or generator command fails because the sandbox blocks credentials, network, IPC, watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation. Require sandbox evidence; never bypass test failures or the product sandbox.

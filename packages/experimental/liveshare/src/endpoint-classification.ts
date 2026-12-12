@@ -73,6 +73,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'session/fork': 'reader-fork', // the owner allowsFork switch decides the source and the reader’s own forks
 
   // ── reader-child-rename ─────────────────────────────────────────────────────────────
+  'session/delete': 'owner-only',
   'session/rename': 'reader-child-rename', // the reader renames only its own visible child, never the source
 
   // ── always-allowed ───────────────────────────────────────────────────────────

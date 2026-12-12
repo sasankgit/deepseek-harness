@@ -7,8 +7,11 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionSeq, ToolResultMessage } from '@deepseek-ai/dsh-session'
+// Type-only: the `agent/pre-step` event declaration.
+import type {} from '@deepseek-ai/dsh-agent'
 // Type-only: the `compaction/*` SessionEventMap merges (the shadow-price event).
 import type {} from '@deepseek-ai/dsh-compaction'
 // Type-only: the `ctx.tokenMeter` Context merge for the declared injection.
@@ -38,7 +41,10 @@ declare module '@deepseek-ai/cordis' {
 interface SnapshotCandidate {
   readonly seq: SessionSeq
   readonly event: SessionEvent<'tool/result'>
+  readonly toolName: string | undefined
 }
+
+const OLD_SNAPSHOT_MARKER = '[Earlier snapshot omitted; take a fresh snapshot if needed.]'
 
 /** Deterministic head/middle/tail pruning for current tool-result surface nodes. */
 export class ToolResultPruner extends Service {
@@ -58,6 +64,11 @@ export class ToolResultPruner extends Service {
   constructor(ctx: Context, config: ToolResultPruneConfig = {}) {
     super(ctx, 'toolResultPruner')
     this.config = resolveConfig(config)
+    ctx.on('agent/pre-step', ({ agent, signal }, next) => {
+      signal.throwIfAborted()
+      this.pruneSession(agent.session)
+      return next()
+    })
   }
 
   /**
@@ -134,22 +145,40 @@ export class ToolResultPruner extends Service {
    * earlier in the pass remain durable.
    */
   pruneSession(session: Session): PruneResult {
+    const toolNames = new Map<ToolCallId, string>()
+    for (const message of session.deriveMessages()) {
+      if (message.role !== 'assistant') continue
+      for (const block of message.content) {
+        if (block.type === 'tool-call') toolNames.set(block.id, block.name)
+      }
+    }
     const candidates: SnapshotCandidate[] = []
     for (const seq of [...session.surface.nodes]) {
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       const event = session.eventAt(seq)
       /* v8 ignore next -- surface seqs are validated contiguous log references. */
-      if (event?.type === 'tool/result') candidates.push({ seq, event })
+      if (event?.type === 'tool/result') {
+        candidates.push({ seq, event, toolName: toolNames.get(event.data.message.source.callId) })
+      }
     }
+
+    const latestSnapshot = candidates.findLast(candidate => isSnapshotTool(candidate.toolName) && !candidate.event.data.message.isError)
 
     const pruned: PrunedEntry[] = []
     let charsRemoved = 0
-    for (const { seq, event } of candidates) {
+    for (const candidate of candidates) {
+      const { seq, event } = candidate
+      if (candidate === latestSnapshot) continue
       const original = session.deriveEventMessage(event) as ToolResultMessage
-      const content = this.pruneContent(original.content)
+      const isOldSnapshot = isSnapshotTool(candidate.toolName)
+      if (isOldSnapshot && original.isError) continue
+      const content = isOldSnapshot
+        ? [{ type: 'text' as const, text: OLD_SNAPSHOT_MARKER }]
+        : this.pruneContent(original.content)
       if (content === null) continue
       const charsBefore = this.measureContent(original.content)
       const charsAfter = this.measureContent(content)
+      if (charsAfter >= charsBefore) continue
       const message = freezeMessage<ToolResultMessage>({
         ...original,
         content,
@@ -180,6 +209,10 @@ export class ToolResultPruner extends Service {
     }
     return { pruned, charsRemoved }
   }
+}
+
+function isSnapshotTool(name: string | undefined): boolean {
+  return name === 'take_snapshot' || name?.endsWith('__take_snapshot') === true
 }
 
 export default ToolResultPruner
