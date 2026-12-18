@@ -922,18 +922,13 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp`
 
-- `inject`: `browserUse` · `agents` · `tools` · `systemPrompt` · `workingDirectory` · `commands`
+- `inject`: `browserUse` · `agents` · `tools` · `systemPrompt` · `workingDirectory`
 - `refs`: `BrowserMcpConfig` (`@deepseek-ai/dsh-experimental-browser-use-runtime/mcp`)
-- `source`: [`packages/experimental/browser-use-chrome-devtools-mcp/src/index.ts:55`](../packages/experimental/browser-use-chrome-devtools-mcp/src/index.ts)
+- `source`: [`packages/experimental/browser-use-chrome-devtools-mcp/src/index.ts:36`](../packages/experimental/browser-use-chrome-devtools-mcp/src/index.ts)
 
 ```ts config-catalog
 /** Browser settings after schema defaults have been applied. */
-type ResolvedConfig = (BrowserMcpConfig | AutoConnectConfig) & {
-  /** Exact upstream tool names registered with the model, in registration order. */
-  allowedTools?: ChromeToolName[]
-  /** Allow Chrome file parameters to access the Session's startup directory. */
-  workspaceFileAccess?: boolean
-}
+type ResolvedConfig = BrowserMcpConfig | AutoConnectConfig
 
 /** Connect to a running Chrome instance through its permission-based debugging handshake. */
 interface AutoConnectConfig {
@@ -945,8 +940,6 @@ interface AutoConnectConfig {
   toolCallTimeoutMs?: number
 }
 
-type ChromeToolName = typeof CHROME_TOOL_ALLOWLIST[number]
-
 /** Chrome channels supported by the upstream auto-connect handshake. */
 type ChromeChannel = 'stable' | 'beta' | 'dev' | 'canary'
 ```
@@ -957,7 +950,7 @@ type ChromeChannel = 'stable' | 'beta' | 'dev' | 'canary'
 
 ## `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp`
 
-- `inject`: `browserUse` · `agents` · `tools` · `systemPrompt` · `workingDirectory` · `commands`
+- `inject`: `browserUse` · `agents` · `tools` · `systemPrompt` · `workingDirectory`
 - `refs`: `BrowserMcpConfig` (`@deepseek-ai/dsh-experimental-browser-use-runtime/mcp`)
 - `source`: [`packages/experimental/browser-use-playwright-mcp/src/index.ts:16`](../packages/experimental/browser-use-playwright-mcp/src/index.ts)
 
@@ -2398,8 +2391,7 @@ export interface LspLocalServerConfig {
 ## `@deepseek-ai/dsh-mcp-client`
 
 - `inject`: `tools`
-- `refs`: [`ToolExecution`](subsystems/tools.md)
-- `source`: [`packages/mcp/mcp-client/src/index.ts:118`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:104`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -2425,12 +2417,6 @@ export interface StdioConfig {
   cwd: string
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
-  /** Exact upstream tool-name allowlist; its order is retained in model-facing schemas. */
-  allowedTools?: string[]
-  /** Optional raw-result transform applied before MCP validation and projection. */
-  transformToolResult?: (rawName: string, result: unknown) => unknown
-  /** Wrap model-requested calls, with access to same-server internal calls. */
-  toolCallMiddleware?: ToolCallMiddleware
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
   /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
@@ -2455,12 +2441,6 @@ export interface StreamableHttpConfig {
   headers: Record<string, string>
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
-  /** Exact upstream tool-name allowlist; its order is retained in model-facing schemas. */
-  allowedTools?: string[]
-  /** Optional raw-result transform applied before MCP validation and projection. */
-  transformToolResult?: (rawName: string, result: unknown) => unknown
-  /** Wrap model-requested calls, with access to same-server internal calls. */
-  toolCallMiddleware?: ToolCallMiddleware
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
   /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
@@ -2468,14 +2448,6 @@ export interface StreamableHttpConfig {
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
 }
-
-/** Wrap one model-requested call and optionally issue internal calls to the same server. */
-export type ToolCallMiddleware = (
-  rawName: string,
-  args: Record<string, unknown>,
-  execution: ToolExecution,
-  invoke: McpToolInvoker,
-) => Promise<unknown>
 
 /** Automatic reconnect policy for one MCP server connection. */
 export interface ReconnectConfig {
@@ -2488,9 +2460,6 @@ export interface ReconnectConfig {
   /** Consecutive failed attempts per outage before giving up for good (default 10). */
   maxAttempts?: number
 }
-
-/** Invoke a raw MCP tool with the active call's cancellation and timeout. */
-export type McpToolInvoker = (name: string, args: Record<string, unknown>) => Promise<unknown>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-client -->
 
@@ -2896,8 +2865,6 @@ export interface Config {
    * always compares the FULL canonical string).
    */
   argumentsPreviewChars?: number
-  /** Stop a task after this many model-requested tool calls (default `40`). */
-  maxToolCalls?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->

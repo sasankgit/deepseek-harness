@@ -31,15 +31,9 @@ Native providers construct `SessionResources` from the package root, supplying r
 
 MCP providers use `mountSessionMcp` from `@deepseek-ai/dsh-experimental-browser-use-runtime/mcp`, supplying their fixed server name, executable, arguments, and ownership policy. The mounting context must provide `workingDirectory`. Acquisition uses the [working-directory service](../../session/working-directory/README.md) to validate or recover the current directory and set the MCP server process's initial directory. Retained servers keep that directory when the Session later selects another. The helper awaits one scoped client startup and discovery attempt within each future Agent's `agent/created` event. Agent creation or resume completes after discovery, before queued input runs; a successful client remains owned by that Session across turns.
 
-The helper registers `/browser disconnect` for the owning Agent. Selecting `/browser` from the slash-command menu runs the same action. It closes that Session's MCP client, waits for its operations, and disposes its scoped tools without ending the Session; externally owned browser processes remain open.
-
-A Session that starts while the attachment is busy can continue its other work. After the owner releases the browser, run `/browser connect` in the intended Session to discover and register its browser tools. A busy connection request identifies the current owner when available. Startup failure or cancellation rejects Agent creation or resume and cleans up the client. Loading or reloading a provider applies to future Agent activations.
+A busy attachment skips startup permanently for that live activation while its other work continues. Releasing the attachment does not retry skipped activations; a newly created or resumed Agent can acquire it. Startup failure or cancellation rejects Agent creation or resume and triggers creation rollback, including client cleanup. Reconnection is disabled. Loading or reloading a provider applies only to future Agent activations.
 
 Callers can inspect prompt assembly and scoped tool definitions after awaited Agent creation or resume completes.
-
-Chrome DevTools returns compact inline snapshots with control UIDs, field states, headings, option summaries, and validation messages. Compact output is capped at 6,000 characters. Set `verbose: true` for full inline evidence. A `filePath` request receives the server's file acknowledgement. Dropdown recovery uses the page targeted by the original call and verifies the selected value.
-
-While a browser is connected, the system prompt supplies the shared browser rules. Repeated clicks or fills of one uid stop after three calls in a task, or after two consecutive failures, with a `STOP` result that lets the model continue other fields. After navigation, `control/<hostname>.txt` is appended once per Session when present, limited to 40 lines.
 
 Browser tools and resource requests targeting this server use the same queue and require the calling Session's own connection. Ownership errors report the requested Session and any connected browser-owner Session IDs; calls without a live Session are identified separately. Other MCP servers remain usable. Inherited server instructions are omitted without ownership; the shared server-name inventory keeps its normal scope behavior.
 

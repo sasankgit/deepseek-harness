@@ -41,7 +41,6 @@ kind: "package-reference"
     args: ['-y', '@modelcontextprotocol/server-github']
     env:
       GITHUB_TOKEN: !!js process.env.GITHUB_TOKEN
-    allowedTools: [create_issue, list_issues]
 
 - id: mcp-web
   name: '@deepseek-ai/dsh-mcp-client'
@@ -59,7 +58,6 @@ kind: "package-reference"
 | `serverName` | 必填 | 服务器工具名称的 namespace；`[A-Za-z0-9_-]{1,32}`，在一个注册作用域内唯一 |
 | `command` / `args` / `env` / `cwd` | — | stdio：可执行文件、参数、合并到清洗过的环境之上的额外环境变量、工作目录 |
 | `url` / `headers` | — | streamable-http：端点 URL 与额外请求标头 |
-| `allowedTools` | 服务器全部工具 | 要公开的精确原始 MCP 工具名；数组顺序用于注册 |
 | `toolCallTimeoutMs` | `60,000` | 每次 `tools/call` 或资源请求的超时 |
 | `maxInstructionBytes` | `32,768` | 包括服务器归属信息在内的服务器指令 UTF-8 字节上限；超出时连接失败 |
 | `failOnStartupError` | `false` | 初始连接或工具同步失败时拒绝插件激活 |
@@ -69,8 +67,6 @@ kind: "package-reference"
 | `reconnect.maxAttempts` | `10` | 每次中断内连续失败尝试次数上限，超出后放弃 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-mcp-client)是每个受支持字段的穷尽式真源。
-
-提供方挂载此客户端时可以传入结果转换函数。它会在 MCP 结果校验和模型投影前处理原始 `tools/call` 结果，可用于提供方自有的输出压缩。
 
 启动后，服务器的工具会以 `mcp__<serverName>__<tool>` 形式出现——试着用一条提示词调用其中一个。如果初始连接失败，harness 仍会启动，但该服务器的工具不会出现，并会记录一条错误。设置 `failOnStartupError: true` 会拒绝插件激活；[app-boot 的启动策略](../../boot/app-boot/README.zh.md)仍允许可选 MCP 配置项失败，而不中止 harness。
 

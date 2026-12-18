@@ -127,15 +127,8 @@ export function selectCompactableRange(
     || surfaceNodes.some((seq, index) => seq !== pricedNodes[index]?.seq)) {
     throw new Error('compaction: token-meter surface does not match the current session surface')
   }
-  // Keep the initial system prompt and first user message out of every
-  // replacement range so their serialized text remains byte-identical.
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const firstIdx = systemHead(session, surfaceNodes[0]!) === undefined ? 0 : 1
-  const firstUserIdx = surfaceNodes.findIndex((seq) => {
-    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    return session.eventAt(seq)?.type === 'user/message'
-  })
-  const compactableStartIdx = Math.max(firstIdx, firstUserIdx + 1)
 
   let accumulated = 0
   let keepFromIdx = pricedNodes.length
@@ -145,17 +138,17 @@ export function selectCompactableRange(
     keepFromIdx = index
     if (accumulated >= retainTokens) break
   }
-  if (keepFromIdx <= compactableStartIdx) return null
+  if (keepFromIdx <= firstIdx) return null
 
-  while (keepFromIdx > compactableStartIdx) {
+  while (keepFromIdx > firstIdx) {
     // oxlint-disable-next-line typescript/no-non-null-assertion
     if (toolPairingBalancedBefore(session, surfaceNodes[keepFromIdx]!)) break
     keepFromIdx -= 1
   }
-  if (keepFromIdx <= compactableStartIdx) return null
+  if (keepFromIdx <= firstIdx) return null
 
   // oxlint-disable-next-line typescript/no-non-null-assertion
-  const first = surfaceNodes[compactableStartIdx]!
+  const first = surfaceNodes[firstIdx]!
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const cutoff = surfaceNodes[keepFromIdx - 1]!
   return { start: first, end: cutoff }
@@ -206,15 +199,6 @@ export async function compactSurfaceRegion(
       throw new Error('compactRegion: no open turn — automatic compaction events must be enclosed in a turn')
     }
     owner = entryState.openTurn
-  }
-
-  const firstUserIdx = session.surface.nodes.findIndex((seq) => {
-    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    return session.eventAt(seq)?.type === 'user/message'
-  })
-  if (firstUserIdx >= selection.startIdx && firstUserIdx <= selection.endIdx
-    && !(selection.startIdx === 0 && systemHead(session, start) !== undefined)) {
-    throw new Error(`compactRegion: range includes the first user message at surface position ${firstUserIdx}`)
   }
 
   const compactionId = CompactionId(randomUUID())

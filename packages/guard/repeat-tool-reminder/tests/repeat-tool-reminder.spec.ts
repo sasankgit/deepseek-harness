@@ -101,45 +101,6 @@ describe('threshold escalation', () => {
   })
 })
 
-describe('loop breaker', () => {
-  it('stops at the configured model tool-call limit and records the reason', async () => {
-    const ctx = await harness({ maxToolCalls: 2 })
-    const adapter = new MockAdapter([
-      toolCallResponse('limit-1', 'probe', { q: 'one' }),
-      toolCallResponse('limit-2', 'probe', { q: 'two' }),
-      textResponse('should not be requested'),
-    ])
-    ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(SessionId('loop-limit'), { provider: 'mock', model: 'mock' })
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
-    await waitForIdle(ctx, agent)
-
-    expect(adapter.requests).toHaveLength(2)
-    expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
-      .toEqual({ kind: 'aborted', reason: { kind: 'hook', reason: 'Stopped after 2 tool calls in this task.' } })
-  })
-
-  it('stops when the same tool call fails twice consecutively', async () => {
-    const ctx = await harness()
-    ctx.tools.register(defineContentToolFixture({
-      name: 'failure', description: 'fails', parameters: {}, async execute() { throw new Error('failure') },
-    }))
-    const adapter = new MockAdapter([
-      toolCallResponse('failure-1', 'failure', { q: 'same' }),
-      toolCallResponse('failure-2', 'failure', { q: 'same' }),
-      textResponse('should not be requested'),
-    ])
-    ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(SessionId('loop-failure'), { provider: 'mock', model: 'mock' })
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
-    await waitForIdle(ctx, agent)
-
-    expect(adapter.requests).toHaveLength(2)
-    expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
-      .toEqual({ kind: 'aborted', reason: { kind: 'hook', reason: 'Stopped after the same tool call failed twice: failure.' } })
-  })
-})
-
 describe('chain semantics', () => {
   it('caps the detailed reminder arguments at argumentsPreviewChars (detection still keys on the full string)', async () => {
     const ctx = await harness({ thresholds: [2, 3], argumentsPreviewChars: 24 })
@@ -179,9 +140,7 @@ describe('chain semantics', () => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, agent)
 
-    expect(adapter.requests).toHaveLength(7)
-    expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
-      .toMatchObject({ kind: 'completed' })
+    expect(reminders(agent)).toHaveLength(1)
   })
 
   it('excluded calls are transparent: they neither count nor reset', async () => {
@@ -336,9 +295,7 @@ describe('chain semantics', () => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, agent)
 
-    expect(adapter.requests).toHaveLength(2)
-    expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
-      .toMatchObject({ kind: 'aborted', reason: { kind: 'hook', reason: 'Stopped after the same tool call failed twice: probe.' } })
+    expect(reminders(agent)).toHaveLength(1)
   })
 
   it('ignores direct executes with no agent (they neither crash nor advance any chain)', async () => {
@@ -379,11 +336,13 @@ describe('fold onto the downstream decision', () => {
     await waitForIdle(ctx, agent)
 
     const found = reminders(agent)
-    expect(found).toHaveLength(1)
-    expect(found[0]).toEqual({ text: 'downstream-ctx', source: { kind: 'test' } })
-    expect(adapter.requests).toHaveLength(2)
-    expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
-      .toMatchObject({ kind: 'aborted', reason: { kind: 'hook', reason: 'Stopped after the same tool call failed twice: probe.' } })
+    expect(found).toHaveLength(3)
+    // Only the repeated call adds guard context; downstream source fields survive.
+    expect(found[0]!.text).toBe('downstream-ctx')
+    expect(found[0]!.source).toEqual({ kind: 'test' })
+    expect(found[1]!.text).toContain('repeating the exact same tool call')
+    expect(found[1]!.source).toEqual(guardSource('probe', 2))
+    expect(found[2]).toEqual({ text: 'downstream-ctx', source: { kind: 'test' } })
     // The block's feedback reached the tool result unchanged.
     const results = agent.session.snapshotEvents().filter((e): e is SessionEvent<'tool/result'> => e.type === 'tool/result')
     expect(results.every(r => r.data.message.isError)).toBe(true)

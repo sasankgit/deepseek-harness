@@ -128,7 +128,7 @@ function conversation(turns = 4, text = 'fixture '.repeat(40).trim(), system?: s
       }, { surfaceOp: 'append' })
     }
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: turn === 1 ? 'initial user prompt' : `${text} user ${turn}` }],
+      content: [{ type: 'text', text: `${text} user ${turn}` }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
@@ -166,7 +166,7 @@ function toolConversation(): Session {
     const callId = ToolCallId(`call-${turn}`)
     session.append('turn/start', { turn })
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: turn === 1 ? 'initial user prompt' : `request ${turn} `.repeat(300) }],
+      content: [{ type: 'text', text: `request ${turn} `.repeat(300) }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
@@ -215,10 +215,6 @@ function oversizedToolResult(chars = 3_000, withCompactablePrompt = false): Sess
   const callId = ToolCallId('oversized')
   session.append('turn/start', { turn: 1 })
   if (withCompactablePrompt) {
-    session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'initial user prompt' }],
-      source: { kind: 'user' },
-    }), { surfaceOp: 'append' })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'older history '.repeat(200) }],
       source: { kind: 'user' },
@@ -584,7 +580,7 @@ describe('pressure measurement and retention', () => {
   const compactConfig: BasicCompactionConfig = {
     auto: false,
     thresholdRatio: 0.5,
-    retainTokens: 1,
+    retainTokens: 180,
   }
 
   it('skips when no durable routed model exists instead of using AgentOptions fallback', async () => {
@@ -755,12 +751,10 @@ describe('pressure measurement and retention', () => {
     expect(await compactIfNeeded(compact, conversation(2))).toBeNull()
 
     const session = conversation(4)
-    const firstUser = session.surface.nodes[0]!
-    const nextNode = session.surface.nodes[1]!
+    const head = session.surface.nodes[0]!
     const result = await compactIfNeeded(compact, session)
     expect(result).not.toBeNull()
-    expect(result?.shadowedSeqs[0]).toBe(nextNode)
-    expect(result?.shadowedSeqs).not.toContain(firstUser)
+    expect(result?.shadowedSeqs[0]).toBe(head)
     expect(result?.shadowedSeqs.length).toBeGreaterThan(2)
     expect(session.surface.nodes.length).toBeLessThan(8)
   })
@@ -769,17 +763,16 @@ describe('pressure measurement and retention', () => {
     const ctx = createContext()
     const compact = service(compactConfig, ctx)
     const session = conversation(4, undefined, 'SYSTEM HEAD')
-    const [head, firstUser, firstAssistant] = session.surface.nodes
+    const [head, firstUser] = session.surface.nodes
     expect(session.eventAt(head!)?.type).toBe('system/message')
 
     const range = selectCompactableRange(session, ctx.tokenMeter.measure(session), compactConfig.retainTokens!)
-    expect(range?.start).toBe(firstAssistant)
+    expect(range?.start).toBe(firstUser)
 
     const result = await compactIfNeeded(compact, session)
     expect(result).not.toBeNull()
     expect(result?.shadowedSeqs).not.toContain(head)
-    expect(result?.shadowedSeqs).not.toContain(firstUser)
-    expect(result?.shadowedSeqs[0]).toBe(firstAssistant)
+    expect(result?.shadowedSeqs[0]).toBe(firstUser)
     expect(session.surface.nodes[0]).toBe(head)
     expect(session.deriveMessages()[0]).toMatchObject({
       role: 'system',
@@ -1040,19 +1033,17 @@ describe('compaction region transaction', () => {
     compact.usage = { inputTokens: 40, outputTokens: 5 }
     const session = conversation(3)
     const before = [...session.surface.nodes]
-    const originalFirstUser = session.deriveMessages()[0]!
     const result = await compact.compactRegion(
-      before[1]!,
+      before[0]!,
       before[3]!,
       agent(session, MODEL),
       SIGNAL,
     )
 
-    expect(result.shadowedSeqs).toEqual(before.slice(1, 4))
+    expect(result.shadowedSeqs).toEqual(before.slice(0, 4))
     expect(result.shadowedTokenCount).toBeGreaterThan(0)
     expect(compact.calls[0]).toMatchObject({ signal: SIGNAL })
-    expect(summarizedText(compact.calls[0]!.input)).not.toContain('fixture user 1')
-    expect(summarizedText(compact.calls[0]!.input)).toContain('fixture user 2')
+    expect(summarizedText(compact.calls[0]!.input)).toContain('fixture user 1')
     const summary = session.snapshotEvents().findLast(event => event.type === 'compaction/summary')
     expect(summary?.data).toMatchObject({
       shadowedSeqs: result.shadowedSeqs,
@@ -1064,11 +1055,10 @@ describe('compaction region transaction', () => {
       usage: compact.usage,
     })
     expect(summary?.data).not.toHaveProperty('llmStreamCall')
-    expect(session.deriveMessages()[0]).toEqual(originalFirstUser)
-    const checkpoint = session.deriveMessages()[1]!
-    expect(checkpoint.content[0]?.type).toBe('text')
-    expect(checkpoint.content[0]?.type === 'text' ? checkpoint.content[0].text : '').toContain('<compacted-summary>')
-    expect(checkpoint.content.at(-1)).toEqual({ type: 'text', text: '</compacted-summary>' })
+    const head = session.deriveMessages()[0]!
+    expect(head.content[0]?.type).toBe('text')
+    expect(head.content[0]?.type === 'text' ? head.content[0].text : '').toContain('<compacted-summary>')
+    expect(head.content.at(-1)).toEqual({ type: 'text', text: '</compacted-summary>' })
 
     const replay = Session.create(SessionId('replay'), session.snapshotEvents())
     expect(replay.deriveMessages()).toEqual(session.deriveMessages())
@@ -1083,8 +1073,8 @@ describe('compaction region transaction', () => {
       reason: 'resume',
     })
     const nodes = session.surface.nodes
-    const prefix = [session.deriveMessages()[0]!, ...session.deriveMessages().slice(2, 4)]
-    await compact.compactRegion(nodes[2]!, nodes[3]!, agent(session, MODEL), SIGNAL)
+    const prefix = session.deriveMessages().slice(0, 3)
+    await compact.compactRegion(nodes[1]!, nodes[2]!, agent(session, MODEL), SIGNAL)
 
     const { input } = compact.calls[0]!
     expect(input).toEqual({ messages: prefix, tools })
@@ -1095,16 +1085,16 @@ describe('compaction region transaction', () => {
     const emptyHead = conversation(3, undefined, '')
     const emptyNodes = emptyHead.surface.nodes
     expect(emptyHead.eventAt(emptyNodes[0]!)?.type).toBe('system/message')
-    await compact.compactRegion(emptyNodes[2]!, emptyNodes[3]!, agent(emptyHead, MODEL), SIGNAL)
-    expect(compact.calls[0]!.input.messages[0]).toMatchObject({ role: 'assistant' })
+    await compact.compactRegion(emptyNodes[1]!, emptyNodes[2]!, agent(emptyHead, MODEL), SIGNAL)
+    expect(compact.calls[0]!.input.messages[0]).toMatchObject({ role: 'user' })
     expect(compact.calls[0]!.input.messages.some(message => message.role === 'system')).toBe(false)
     expect(emptyHead.surface.nodes[0]).toBe(emptyNodes[0])
 
     const headless = conversation(3)
     const nodes = headless.surface.nodes
-    await compact.compactRegion(nodes[1]!, nodes[2]!, agent(headless, MODEL), SIGNAL)
+    await compact.compactRegion(nodes[0]!, nodes[1]!, agent(headless, MODEL), SIGNAL)
     expect(compact.calls[1]!.input.messages.some(message => message.role === 'system')).toBe(false)
-    expect(compact.calls[1]!.input.messages[0]).toMatchObject({ role: 'assistant' })
+    expect(compact.calls[1]!.input.messages[0]).toMatchObject({ role: 'user' })
   })
 
   it('surfaces the session rejection of a range that covers the system head', async () => {
@@ -1117,16 +1107,6 @@ describe('compaction region transaction', () => {
     expect(session.surface.nodes).toEqual(nodes)
     const end = session.snapshotEvents().findLast(event => event.type === 'compaction/end')
     expect(end?.type === 'compaction/end' && end.data.error).toBeDefined()
-  })
-
-  it('rejects a range that would rewrite the first user message', async () => {
-    const compact = service()
-    const session = conversation(3)
-    const nodes = [...session.surface.nodes]
-    const firstUser = session.deriveMessages()[0]!
-    await expect(compact.compactRegion(nodes[0]!, nodes[2]!, agent(session, MODEL), SIGNAL))
-      .rejects.toThrow(/range includes the first user message/)
-    expect(session.deriveMessages()[0]).toEqual(firstUser)
   })
 
   it.each([
@@ -1220,7 +1200,7 @@ describe('compaction region transaction', () => {
     const nodes = session.surface.nodes
 
     await expect(compact.compactRegion(
-      nodes[1]!,
+      nodes[0]!,
       nodes[2]!,
       agent(session, MODEL),
     )).rejects.toThrow(/selected surface changed/)
@@ -1233,7 +1213,7 @@ describe('compaction region transaction', () => {
     const before = session.surface.nodes
 
     await expect(compact.compactRegion(
-      before[1]!,
+      before[0]!,
       before[2]!,
       agent(session, MODEL),
     )).rejects.toThrow('summary unavailable')
@@ -1248,7 +1228,7 @@ describe('compaction region transaction', () => {
     const session = conversation(2)
     const nodes = session.surface.nodes
     await expect(compact.compactRegion(
-      nodes[1]!,
+      nodes[0]!,
       nodes[2]!,
       agent(session, MODEL),
     )).rejects.toBe('plain failure')
@@ -1268,10 +1248,10 @@ describe('compaction region transaction', () => {
     const nodes = session.surface.nodes
 
     await expect(compact.compactRegion(
-      nodes[1]!,
+      nodes[0]!,
       nodes[2]!,
       agent(session, MODEL),
-    )).resolves.toMatchObject({ shadowedSeqs: nodes.slice(1, 3) })
+    )).resolves.toMatchObject({ shadowedSeqs: nodes.slice(0, 3) })
     expect(session.snapshotEvents().some(event => event.type === 'compaction/summary')).toBe(true)
   })
 
@@ -1287,7 +1267,7 @@ describe('compaction region transaction', () => {
     const nodes = session.surface.nodes
 
     await expect(compact.compactRegion(
-      nodes[1]!,
+      nodes[0]!,
       nodes[2]!,
       agent(session, MODEL),
     )).rejects.toThrow(/session surface changed/)
@@ -1304,7 +1284,7 @@ describe('compaction region transaction', () => {
     const nodes = session.surface.nodes
 
     await expect(compact.compactRegion(
-      nodes[1]!,
+      nodes[0]!,
       nodes[2]!,
       agent(session, MODEL),
     )).rejects.toThrow(/summary is not smaller/)
@@ -1315,10 +1295,6 @@ describe('compaction region transaction', () => {
     const compact = service()
     const session = Session.create(SessionId('model-less-region'))
     session.append('turn/start', { turn: 1 })
-    session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'initial user prompt' }],
-      source: { kind: 'user' },
-    }), { surfaceOp: 'append' })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'history '.repeat(100) }],
       source: { kind: 'user' },
@@ -1340,10 +1316,10 @@ describe('compaction region transaction', () => {
     session.append('step/end', { turn: 1, step: 1 })
     const nodes = session.surface.nodes
     await expect(compact.compactRegion(
+      nodes[0]!,
       nodes[1]!,
-      nodes[2]!,
       agent(session),
-    )).resolves.toMatchObject({ shadowedSeqs: [nodes[1]!, nodes[2]!] })
+    )).resolves.toMatchObject({ shadowedSeqs: [nodes[0]!, nodes[1]!] })
   })
 })
 
@@ -1418,15 +1394,8 @@ describe('default one-shot summarizer', () => {
       reason: 'resume',
     })
     const nodes = [...session.surface.nodes]
-    const start = system === undefined ? 1 : 2
-    const regionMessages = nodes.slice(start, start + 2)
-      .map(seq => session.deriveEventMessage(session.eventAt(seq)!))
-      .filter((message): message is NonNullable<typeof message> => message !== null)
-    const derived = session.deriveMessages()
-    const prefix = [
-      ...(system ? [derived[0]!] : []),
-      ...regionMessages,
-    ]
+    const start = system === undefined ? 0 : 1
+    const prefix = session.deriveMessages().slice(0, system ? 3 : 2)
     const result = await compact.compactRegion(nodes[start]!, nodes[start + 1]!, agent(session, MODEL), SIGNAL)
 
     expect(adapter.lastOptions).not.toHaveProperty('system')
@@ -1597,7 +1566,7 @@ describe('default one-shot summarizer', () => {
 
     const session = conversation(3, 'large history '.repeat(500))
     const nodes = session.surface.nodes
-    await compact.compactRegion(nodes[1]!, nodes[3]!, agent(session, MODEL), SIGNAL)
+    await compact.compactRegion(nodes[0]!, nodes[3]!, agent(session, MODEL), SIGNAL)
     expect(session.snapshotEvents().findLast(event => event.type === 'compaction/summary')?.data).toMatchObject({
       summary: [{ type: 'text', text: 'routed summary' }],
       llmStreamCall: true,
@@ -1751,7 +1720,7 @@ describe('model-switch pressure', () => {
     const { ctx, adapter } = harness({
       modelPolicies: [{ provider: 'small', model: 'small', retainTokens: 0 }],
     })
-    const session = conversation(2, 'x'.repeat(600))
+    const session = conversation(2)
     expect(ctx.tokenMeter.measure(session).totalTokens).toBeLessThan(500)
     await request(ctx, session, { provider: 'small', model: 'small', maxTokens: 700 })
     expect(adapter.lastOptions).toBeDefined()
@@ -2534,9 +2503,9 @@ describe('route-priced image pressure', () => {
     // fixed heuristic but far above it under the route: the shrink comparison
     // must ask whether the replacement lowers route pressure.
     const ctx = pricedContext(1_000)
-    const session = imageConversation(2)
+    const session = imageConversation(1)
     const before = ctx.tokenMeter.measure(session)
-    const imageNode = before.nodes[2]!
+    const imageNode = before.nodes[0]!
     const compact = new TestCompactionEngine(ctx, { auto: false })
     compact.summary = [{
       type: 'text',
@@ -2565,14 +2534,14 @@ describe('route-priced image pressure', () => {
       maxTokens: 8192,
       auto: false,
       thresholdRatio: 0.8,
-      retainTokens: 1,
+      retainTokens: 350,
     })
 
     // The same history stays below the 800-token threshold without pricing.
     const neutralResult = await compactIfNeeded(service({
       auto: false,
       thresholdRatio: 0.8,
-      retainTokens: 1,
+      retainTokens: 350,
     }), session)
     expect(neutralResult).toBeNull()
 

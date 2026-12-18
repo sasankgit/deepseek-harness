@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this package next to `dsh-compaction-basic` when tool output regularly dominates the conversation window. Before each model request, the pruner keeps the newest successful `take_snapshot` and snapshot errors. It replaces earlier successful snapshots with a short notice when that saves space and shortens other oversized results.
+Mount this package next to `dsh-compaction-basic` when tool output regularly dominates the conversation window. Trimming changes what the model sees — shorter results — and gives compaction less history to condense.
 
 ### Smallest working composition
 
@@ -37,7 +37,7 @@ Mount token measurement, this package, and the backend in this order:
 - name: '@deepseek-ai/dsh-compaction-basic'
 ```
 
-Check the next request after a successful snapshot and a failed refresh. The request retains the current evidence and the refresh error. The original events remain in the append-only Session log.
+With these rows, oversized tool results are trimmed automatically as part of condensation. You can verify success by checking that future requests show the trimmed results; the full originals remain in the session log.
 
 ### What gets trimmed
 
@@ -45,19 +45,19 @@ Every tool result whose text exceeds the threshold is replaced by a trimmed vers
 
 ### Setting the size limits
 
-All settings are optional; the defaults trim any result with more than 8,000 text characters to its first 4,000 plus its last 1,000, joined by the marker. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-compaction-tool-result-pruner) is the exhaustive source.
+All settings are optional; the defaults trim any result with more than 8,192 text characters to its first 4,096 plus its last 1,024, joined by the marker. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-compaction-tool-result-pruner) is the exhaustive source.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `thresholdChars` | `8000` | Trim when combined text exceeds this many Unicode code points. |
-| `headChars` | `4000` | Leading Unicode code points retained. |
-| `tailChars` | `1000` | Trailing Unicode code points retained. |
+| `thresholdChars` | `8192` | Trim when combined text exceeds this many Unicode code points. |
+| `headChars` | `4096` | Leading Unicode code points retained. |
+| `tailChars` | `1024` | Trailing Unicode code points retained. |
 
 Character counts are Unicode code points, so slicing never splits an emoji pair, though a multi-character grapheme can still be cut. The head plus the marker plus the tail must fit within the threshold, so a valid configuration trims every over-budget result without growth or repeated rewriting. An unknown setting rejects the plugin at construction.
 
 ### When trimming runs
 
-Pruning runs before each model request. The character threshold applies to other results. Pruning makes no model call.
+Trimming only runs when a compaction trigger qualifies: `dsh-compaction-basic` invokes it after pressure or overflow is confirmed, before it selects what to condense. Below pressure nothing is trimmed, and trimming itself makes no model call.
 
 -----
 

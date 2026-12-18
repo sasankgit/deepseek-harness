@@ -47,8 +47,6 @@ export interface Config {
    * always compares the FULL canonical string).
    */
   argumentsPreviewChars?: number
-  /** Stop a task after this many model-requested tool calls (default `40`). */
-  maxToolCalls?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -56,7 +54,6 @@ export const Config: z<Config> = z.object({
   include: z.array(z.string()).default([]),
   exclude: z.array(z.string()).default([]),
   argumentsPreviewChars: z.number().default(500),
-  maxToolCalls: z.number().default(40),
 })
 
 /**
@@ -164,12 +161,6 @@ interface Chain {
   count: number
 }
 
-interface TaskState {
-  calls: number
-  lastFailedKey: string | undefined
-  stopped: boolean
-}
-
 /**
  * Install the guard's listeners.
  * @param ctx - plugin context; listeners are scoped to it and disposed with it.
@@ -185,13 +176,8 @@ export function apply(ctx: Context, config: Config): void {
   if (!Number.isInteger(argumentsPreviewChars) || argumentsPreviewChars < 1) {
     throw new Error(`repeat-tool-reminder: invalid argumentsPreviewChars ${argumentsPreviewChars} — must be an integer >= 1`)
   }
-  const maxToolCalls = config.maxToolCalls as number
-  if (!Number.isInteger(maxToolCalls) || maxToolCalls < 1) {
-    throw new Error(`repeat-tool-reminder: invalid maxToolCalls ${maxToolCalls} — must be an integer >= 1`)
-  }
 
   const chains = new WeakMap<Agent, Chain>()
-  const tasks = new WeakMap<Agent, TaskState>()
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
   function tracked(toolName: string): boolean {
@@ -248,34 +234,7 @@ export function apply(ctx: Context, config: Config): void {
   // loop. Pure reset hook: always delegates (attaching nothing, vetoing
   // nothing).
   ctx.on('agent/pre-step', ({ agent, messages }, next): Promise<PreStepDecision> => {
-    if (messages.some(message => message.source.kind === 'user')) {
-      chains.delete(agent)
-      tasks.set(agent, { calls: 0, lastFailedKey: undefined, stopped: false })
-    }
+    if (messages.some(message => message.source.kind === 'user')) chains.delete(agent)
     return next()
-  })
-
-  // Count only completed model-requested calls; cancellation after `tools/result`
-  // leaves the final tool outcome durable and gives the user a concrete reason.
-  ctx.on('tools/result', (exec, result) => {
-    if (!exec.agent || exec.parent !== undefined) return
-    const task = tasks.get(exec.agent) ?? { calls: 0, lastFailedKey: undefined, stopped: false }
-    if (task.stopped) return
-    task.calls += 1
-    const key = JSON.stringify([exec.name, canonicalize(exec.arguments)])
-    if (result.isError && task.lastFailedKey === key) {
-      task.stopped = true
-      tasks.set(exec.agent, task)
-      exec.agent.cancel({ kind: 'hook', reason: `Stopped after the same tool call failed twice: ${exec.name}.` })
-      return
-    }
-    task.lastFailedKey = result.isError ? key : undefined
-    if (task.calls >= maxToolCalls) {
-      task.stopped = true
-      tasks.set(exec.agent, task)
-      exec.agent.cancel({ kind: 'hook', reason: `Stopped after ${maxToolCalls} tool calls in this task.` })
-      return
-    }
-    tasks.set(exec.agent, task)
   })
 }

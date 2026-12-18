@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-当工具输出经常主导对话窗口时，在 `dsh-compaction-basic` 旁挂载本包。每次模型请求前，修剪器保留最近一次成功的 `take_snapshot` 及快照错误。如果能节省空间，就用简短提示替换较早成功的快照，并缩短其他超长结果。
+当工具输出经常主导对话窗口时，在 `dsh-compaction-basic` 旁挂载本包。修剪会改变模型看到的内容——更短的结果——并让压缩有更少的历史需要压缩。
 
 ### 最小可用组合
 
@@ -37,7 +37,7 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-compaction-basic'
 ```
 
-先成功获取快照，再触发一次刷新失败，检查下一次请求。请求会保留当前页面依据和刷新错误。原始事件仍保留在只追加的 Session 日志中。
+有了这些配置行，超大工具结果会在压缩过程中自动被修剪。你可以通过检查后续请求是否显示修剪后的结果来确认成功；完整原始内容仍保留在会话日志中。
 
 ### 什么会被修剪
 
@@ -45,19 +45,19 @@ kind: "package-reference"
 
 ### 设置大小限制
 
-所有设置都可选；默认会把文本超过 8,000 个字符的结果修剪为其前 4,000 加后 1,000 个字符，并用标记连接。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-compaction-tool-result-pruner)是涵盖所有配置字段的真源。
+所有设置都可选；默认会把文本超过 8,192 个字符的结果修剪为其前 4,096 加后 1,024 个字符，并用标记连接。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-compaction-tool-result-pruner)是涵盖所有配置字段的真源。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `thresholdChars` | `8000` | 合并文本超过此 Unicode 码点数时修剪。 |
-| `headChars` | `4000` | 保留的开头 Unicode 码点数。 |
-| `tailChars` | `1000` | 保留的末尾 Unicode 码点数。 |
+| `thresholdChars` | `8192` | 合并文本超过此 Unicode 码点数时修剪。 |
+| `headChars` | `4096` | 保留的开头 Unicode 码点数。 |
+| `tailChars` | `1024` | 保留的末尾 Unicode 码点数。 |
 
 字符数以 Unicode 码点计，因此切片绝不会拆分 emoji 对，但多字符字素仍可能被切断。头部加标记加尾部之和必须不超过阈值，因此有效配置可以修剪每个超出预算的结果，不会增长或重复改写。未知设置会导致插件在构造时被拒绝。
 
 ### 修剪何时运行
 
-每次模型请求前都会执行修剪。字符阈值适用于其他结果。修剪本身不调用模型。
+修剪只在压缩触发条件满足后运行：`dsh-compaction-basic` 在压力或溢出确认后、选择要压缩的内容之前调用它。低于压力时不会修剪任何内容，修剪本身也不发起模型调用。
 
 -----
 

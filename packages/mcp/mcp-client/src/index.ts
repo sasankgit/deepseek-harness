@@ -20,13 +20,11 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { DEFAULT_MAX_INSTRUCTION_BYTES, RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from './connection.ts'
 import type { ReconnectConfig } from './connection.ts'
 import { registerServerContext } from './server-context.ts'
-import type { ToolCallMiddleware } from './tools.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
 export { createMcpToolDefinition } from './tools.ts'
 export type { McpResult, McpToolDefinitionOptions } from './tools.ts'
-export type { McpToolInvoker, ToolCallMiddleware } from './tools.ts'
 export type { ReconnectConfig, ResolvedReconnectPolicy } from './connection.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -70,12 +68,6 @@ export interface StdioConfig {
   cwd: string
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
-  /** Exact upstream tool-name allowlist; its order is retained in model-facing schemas. */
-  allowedTools?: string[]
-  /** Optional raw-result transform applied before MCP validation and projection. */
-  transformToolResult?: (rawName: string, result: unknown) => unknown
-  /** Wrap model-requested calls, with access to same-server internal calls. */
-  toolCallMiddleware?: ToolCallMiddleware
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
   /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
@@ -100,12 +92,6 @@ export interface StreamableHttpConfig {
   headers: Record<string, string>
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
-  /** Exact upstream tool-name allowlist; its order is retained in model-facing schemas. */
-  allowedTools?: string[]
-  /** Optional raw-result transform applied before MCP validation and projection. */
-  transformToolResult?: (rawName: string, result: unknown) => unknown
-  /** Wrap model-requested calls, with access to same-server internal calls. */
-  toolCallMiddleware?: ToolCallMiddleware
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
   /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
@@ -139,9 +125,6 @@ export const Config = z.union([
     env: z.dict(String).default({}),
     cwd: z.string().default(''),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
-    allowedTools: z.array(z.string()),
-    transformToolResult: z.function(),
-    toolCallMiddleware: z.function(),
     failOnStartupError: z.boolean().default(false),
     maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
     reconnect: Reconnect,
@@ -152,9 +135,6 @@ export const Config = z.union([
     url: z.string().required(),
     headers: z.dict(String).default({}),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
-    allowedTools: z.array(z.string()),
-    transformToolResult: z.function(),
-    toolCallMiddleware: z.function(),
     failOnStartupError: z.boolean().default(false),
     maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
     reconnect: Reconnect,
