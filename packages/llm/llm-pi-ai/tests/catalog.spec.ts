@@ -177,7 +177,7 @@ describe('hand-declared providers', () => {
     // Membership of the catalog, not of the settings document: a shipped
     // provider carries a stored profile the moment anyone corrects it.
     expect(directory.filter(entry => entry.declared).map(entry => entry.provider))
-      .toEqual(['acme-gateway'])
+      .toEqual(['oathbreaker', 'acme-gateway'])
     expect(directory.find(entry => entry.provider === 'deepseek')?.declared).toBe(false)
   })
 
@@ -471,7 +471,29 @@ describe('hand-declared providers', () => {
   })
 })
 
+describe('Oathbreaker catalog', () => {
+  it('resolves its documented models with Chat Completions defaults', () => {
+    const profile = resolveProfiles({ oathbreaker: {} }).get('oathbreaker')
+    expect(profile?.piProvider?.getModels().map(model => model.id)).toEqual([
+      'oathbreaker-deepseek-v4.1-flash',
+      'oathbreaker-deepseek-v4.1-flash-fast',
+      'oathbreaker-deepseek-v4.1-flash-1214',
+    ])
+    expect(profile?.piProvider?.getModels().every(model => model.api === 'openai-completions')).toBe(true)
+    expect(profile?.piProvider?.getModels().every(model => model.baseUrl === 'https://oathbreaker.ai/v1')).toBe(true)
+  })
+})
+
 describe('catalog routes with per-model configuration', () => {
+  it('offers only the two selected Gemini models on the triple-key route', () => {
+    const profile = resolveProfiles({ 'triple-gemini-api': {} }).get('triple-gemini-api')
+    expect(profile?.piProvider?.getModels().map(model => model.id)).toEqual([
+      'gemini-3.8-flash', 'gemini-3.5-flash-lite',
+    ])
+    expect(() => resolveProfiles({ 'triple-gemini-api': { models: [{ id: 'gemini-2.5-flash' }] } }))
+      .toThrow(/serves only/)
+  })
+
   it('keeps both Azure protocols under the azure catalog route', () => {
     const provider = resolveProfiles({ azure: {} }).get('azure')?.piProvider
     if (provider === undefined) throw new Error('the installed catalog ships no azure provider')

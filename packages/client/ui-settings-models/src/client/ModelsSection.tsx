@@ -90,6 +90,8 @@ interface EditorTarget extends ProviderIdentity {
   settingsPath: readonly string[]
   /** Writable credential identified under this page's conventional reference. */
   credentialRef?: string
+  /** Stored keys managed by the Triple Gemini editor. */
+  credentialRefs?: readonly string[]
   /** The adapter reports this route as one it does not ship (see {@link ProviderEditorProps.declared}). */
   declared?: boolean
   /** The route's catalog endpoint (see {@link ProviderEditorProps.defaultBaseURL}). */
@@ -153,10 +155,10 @@ function renderProviderEditor({ target, row, ...props }: ProviderEditorRenderPro
 export async function removeProviderProfile(
   operations: ModelsOperations,
   controller: ModelsSettingsStore,
-  target: { settingsNs: string; settingsPath: readonly string[]; credentialRef?: string },
+  target: { settingsNs: string; settingsPath: readonly string[]; credentialRef?: string; credentialRefs?: readonly string[] },
 ): Promise<string | undefined> {
-  if (target.credentialRef !== undefined) {
-    const credential = await operations.removeCredential(target.credentialRef)
+  for (const ref of target.credentialRefs ?? (target.credentialRef === undefined ? [] : [target.credentialRef])) {
+    const credential = await operations.removeCredential(ref)
     if (credential !== undefined) return credential
   }
   const written = await operations.writeSettings(
@@ -192,6 +194,10 @@ export function needsSetup(row: ProviderRow, anyUsable: boolean): boolean {
  * add-provider draft, whose dormant row names no reference yet.
  */
 function keyConfiguredOf(row: ProviderRow): boolean {
+  if (row.entry.provider === 'triple-gemini-api') {
+    const base = row.apiKeyEnv ?? deriveKeyRef(row.entry.provider)
+    return [base, `${base}_2`, `${base}_3`].every(ref => row.credentialChecks?.[ref]?.configured === true)
+  }
   return row.apiKeyEnv !== undefined
     ? row.credential?.configured === true
     : row.derivedCredential?.configured === true
@@ -204,12 +210,17 @@ function targetOf(row: ProviderRow): EditorTarget {
     && row.credential.writable
     ? managedRef
     : undefined
+  const credentialRefs = row.entry.provider === 'triple-gemini-api'
+    ? [managedRef, `${managedRef}_2`, `${managedRef}_3`].filter(ref =>
+      row.credentialChecks?.[ref]?.configured === true && row.credentialChecks[ref]?.writable === true)
+    : undefined
   return {
     provider: row.entry.provider,
     displayName: row.entry.displayName,
     settingsNs: row.entry.settingsNs,
     settingsPath: row.entry.settingsPath,
     ...credentialRef === undefined ? {} : { credentialRef },
+    ...credentialRefs === undefined ? {} : { credentialRefs },
     // Only declared routes may expose route-owned fields.
     ...row.entry.declared === true ? { declared: true } : {},
     ...row.entry.defaultBaseURL === undefined ? {} : { defaultBaseURL: row.entry.defaultBaseURL },
@@ -456,7 +467,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             )
           }
           const open = !addOpen && editing?.provider === row.entry.provider
-          const credentialConfigured = row.credential?.configured === true
+          const credentialConfigured = keyConfiguredOf(row)
           const credentialMissing = !credentialConfigured
             && row.apiKeyEnv !== undefined
             && row.credential?.configured === false
@@ -726,7 +737,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
         description={deleteTarget === undefined
           ? ''
           : providerCopy(
-            deleteTarget.credentialRef === undefined
+            deleteTarget.credentialRef === undefined && (deleteTarget.credentialRefs?.length ?? 0) === 0
               ? t('deleteDescription')
               : t('deleteDescriptionWithCredential'),
             deleteTarget,

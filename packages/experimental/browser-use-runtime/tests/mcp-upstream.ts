@@ -117,6 +117,21 @@ export async function verifyMcpBrowser(
       expect(uploaded.isError, JSON.stringify(uploaded.content)).toBe(false)
       expect(uploaded.content).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining('fixture-resume.txt') })]))
     }
+    if (browserConfig.mode === 'attach') {
+      const waiting = await ctx.agents.create({ sessionId: SessionId('waiting-browser'), meta: { cwd: root } })
+      const signal = new AbortController().signal
+      expect(ctx.tools.schemas(waiting.agent)).toEqual([])
+      const busy = await ctx.commands.execute(waiting.agent, '/browser connect', [], signal)
+      expect(busy?.result).toMatchObject({ kind: 'error', text: expect.stringContaining(owner.agent.id) })
+      expect(ctx.tools.schemas(waiting.agent)).toEqual([])
+      await ctx.commands.execute(owner.agent, '/browser disconnect', [], signal)
+      expect(ctx.tools.schemas(owner.agent)).toEqual([])
+      const connected = await ctx.commands.execute(waiting.agent, '/browser connect', [], signal)
+      expect(connected?.result.kind).toBe('success')
+      expect(ctx.tools.schemas(waiting.agent).map(tool => tool.name)).toEqual(schemas.map(tool => tool.name))
+      expect(ctx.tools.schemas(owner.agent)).toEqual([])
+      await waiting.dispose()
+    }
     await owner.dispose()
     expect(ctx.tools.schemas(owner.agent)).toEqual([])
     if (browserConfig.mode === 'attach') {

@@ -466,13 +466,20 @@ export function resolveProfiles(
     // The route key, not the installed provider's own name: the directory has
     // always shown route keys, and a catalog route must not silently rename
     // itself on every configuration surface just because it gained a profile.
-    const displayName = source.displayName ?? provider
+    const displayName = source.displayName ?? (provider === 'triple-gemini-api' ? 'Triple Gemini API' : provider)
     let catalog: RouteCatalog | undefined
     let piProvider: Provider | undefined
     let catalogError: string | undefined
     try {
+      if (provider === 'triple-gemini-api' && source.api !== undefined) {
+        throw new PiAiCatalogError('Triple Gemini API uses the Google Gemini protocol; remove the api override')
+      }
+      if (provider === 'triple-gemini-api' && source.models?.some(model =>
+        model.id !== 'gemini-3.8-flash' && model.id !== 'gemini-3.5-flash-lite')) {
+        throw new PiAiCatalogError('Triple Gemini API serves only gemini-3.8-flash and gemini-3.5-flash-lite')
+      }
       const mode = source.openRouterModelMode
-      const api = source.api ?? (mode === undefined ? undefined : 'openai-completions')
+      const api = source.api ?? (mode === undefined && provider !== 'oathbreaker' ? undefined : 'openai-completions')
       if (mode !== undefined) {
         if (provider !== 'openrouter' || api !== 'openai-completions') {
           throw new PiAiCatalogError('openRouterModelMode requires the OpenRouter Chat Completions route')

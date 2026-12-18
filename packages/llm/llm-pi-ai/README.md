@@ -35,6 +35,8 @@ Choose this adapter when the same composition serves several providers, when a r
 
 ### Configure provider routes
 
+The `triple-gemini-api` route uses the Google Gemini API and offers only `gemini-3.8-flash` and `gemini-3.5-flash-lite`. It requires three credential references: `TRIPLE_GEMINI_API_API_KEY`, plus `_2` and `_3` suffixes. The Models page stores each key separately. A key receiving a rate-limit, quota, or Gemini high-demand 503 error moves to the back of the route's queue and the next key retries the request when no response content has been emitted; after all three keys fail, the rate-limit error reaches the caller. A configured `apiKeyEnv` replaces the first reference and supplies the stem for the other two.
+
 Each profile may set a `retryPolicy`; omission uses normal mode with five retries. `apiKeyEnv` is a credential reference resolved per request through the harness credential seam, so no secret enters the configuration file; a reference that resolves to nothing fails the request with `MISSING_CREDENTIAL`. Omitting it leaves the route configured-but-keyless, which for an installed catalog route defers to pi-ai's provider-native ambient discovery.
 
 ```yaml

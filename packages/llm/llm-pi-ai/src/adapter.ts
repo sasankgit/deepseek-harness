@@ -80,6 +80,8 @@ interface PiAiSnapshot {
   profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>
   /** Providers for exactly those profiles; never mutated once published. */
   models: Models
+  /** Priority of the three Gemini credentials for requests using this snapshot. */
+  geminiKeyQueue: number[]
 }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
@@ -95,7 +97,7 @@ export interface PiAiAdapterOptions {
    * credential at all, because a named reference that misses throws `LlmError`
    * `MISSING_CREDENTIAL` rather than falling back.
    */
-  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<string | undefined>
+  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile, slot?: number) => Promise<string | undefined>
   /**
    * How every collection this adapter builds resolves auth the request-level
    * `apiKey` override does not cover. Required rather than optional: a
@@ -304,7 +306,7 @@ export class PiAiAdapter extends LlmAdapter {
     for (const profile of profiles.values()) {
       if (profile.piProvider !== undefined) models.setProvider(profile.piProvider)
     }
-    this.snapshot = { profiles, models }
+    this.snapshot = { profiles, models, geminiKeyQueue: [1, 2, 3] }
     return this.snapshot
   }
 
@@ -345,7 +347,13 @@ export class PiAiAdapter extends LlmAdapter {
     return Promise.resolve().then(async () => {
       const snapshot = this.current()
       const profile = this.profileOf(snapshot, provider)
-      try { await this.config.resolveApiKey(provider, profile) }
+      try {
+        if (provider === 'triple-gemini-api') {
+          await Promise.all([1, 2, 3].map(slot => this.config.resolveApiKey(provider, profile, slot)))
+        } else {
+          await this.config.resolveApiKey(provider, profile)
+        }
+      }
       catch (error) {
         // A route whose named key does not resolve cannot serve a request, so it offers no models until the key is stored.
         if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return []
@@ -432,7 +440,10 @@ export class PiAiAdapter extends LlmAdapter {
       model,
       options.reasoningEffort ?? profile.reasoning,
     )
-    const apiKey = await this.config.resolveApiKey(options.provider, profile)
+    const rotatingKeys = options.provider === 'triple-gemini-api'
+    const apiKeys = rotatingKeys
+      ? await Promise.all([1, 2, 3].map(slot => this.config.resolveApiKey(options.provider, profile, slot)))
+      : [await this.config.resolveApiKey(options.provider, profile)]
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -466,42 +477,77 @@ export class PiAiAdapter extends LlmAdapter {
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
       const fallback = profile.fallbackModels?.[0] === model.id ? profile.fallbackModels : undefined
       const omitLimit = profile.omitImplicitMaxTokens === true && options.maxTokens === undefined
-      const events = snapshot.models.streamSimple(model, context, {
-        ...profileOptions(profile, reasoning, apiKey),
-        ...options.temperature === undefined ? {} : { temperature: options.temperature },
-        ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
-        ...omitLimit || fallback !== undefined
-          ? { onPayload: (payload: unknown) => {
-            if (omitLimit) omitCompletionLimit(payload)
-            if (fallback !== undefined && typeof payload === 'object' && payload !== null) {
-              Reflect.deleteProperty(payload, 'model')
-              Reflect.set(payload, 'models', fallback)
+      const attemptedKeys = new Set<number>()
+      while (true) {
+        const slot = rotatingKeys ? snapshot.geminiKeyQueue.find(candidate => !attemptedKeys.has(candidate)) : undefined
+        const apiKey = apiKeys[slot === undefined ? 0 : slot - 1]
+        if (slot !== undefined) attemptedKeys.add(slot)
+        const events = snapshot.models.streamSimple(model, context, {
+          ...profileOptions(profile, reasoning, apiKey),
+          ...options.temperature === undefined ? {} : { temperature: options.temperature },
+          ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+          ...omitLimit || fallback !== undefined
+            ? { onPayload: (payload: unknown) => {
+              if (omitLimit) omitCompletionLimit(payload)
+              if (fallback !== undefined && typeof payload === 'object' && payload !== null) {
+                Reflect.deleteProperty(payload, 'model')
+                Reflect.set(payload, 'models', fallback)
+              }
+            } }
+            : {},
+          ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
+          signal: watchdog.signal,
+          headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
+        })
+        const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id)[Symbol.asyncIterator]()
+        let exhausted = false
+        let emitted = false
+        let retry = false
+        let pendingUsage: StreamChunk | undefined
+        try {
+          while (true) {
+            const result = await watchdog.next(iterator)
+            if (result.done) {
+              exhausted = true
+              return
             }
-          } }
-          : {},
-        ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
-        signal: watchdog.signal,
-        headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
-      })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id)[Symbol.asyncIterator]()
-      let exhausted = false
-      try {
-        while (true) {
-          const result = await watchdog.next(iterator)
-          if (result.done) {
-            exhausted = true
-            return
+            if (slot !== undefined && result.value.type === 'usage') {
+              pendingUsage = result.value
+              continue
+            }
+            if (slot !== undefined && result.value.type === 'finish'
+              && result.value.reason.kind === 'error'
+              && (result.value.reason.failure.code === 'RATE_LIMIT'
+                || result.value.reason.failure.code === 'QUOTA'
+                || (result.value.reason.failure.code === 'SERVER'
+                  && /\b503\b/.test(result.value.reason.failure.message)
+                  && /high demand|UNAVAILABLE/i.test(result.value.reason.failure.message)))) {
+              const position = snapshot.geminiKeyQueue.indexOf(slot)
+              if (position !== -1) snapshot.geminiKeyQueue.push(...snapshot.geminiKeyQueue.splice(position, 1))
+              if (!emitted && attemptedKeys.size < 3 && !options.signal?.aborted) {
+                retry = true
+                exhausted = true
+                await iterator.return(undefined)
+                break
+              }
+            }
+            if (pendingUsage !== undefined) {
+              yield pendingUsage
+              pendingUsage = undefined
+            }
+            emitted = true
+            yield result.value
           }
-          yield result.value
+        } finally {
+          if (!exhausted) {
+            consumer.abort('pi-ai stream consumer stopped')
+            // A demand the deadline abandoned can stay pending forever, and this
+            // generator queues its return behind it; the abort above owns SDK termination.
+            /* v8 ignore next -- the detached drain only rejects while unwinding an abandoned stream. */
+            void iterator.return(undefined).catch(() => {})
+          }
         }
-      } finally {
-        if (!exhausted) {
-          consumer.abort('pi-ai stream consumer stopped')
-          // A demand the deadline abandoned can stay pending forever, and this
-          // generator queues its return behind it; the abort above owns SDK termination.
-          /* v8 ignore next -- the detached drain only rejects while unwinding an abandoned stream. */
-          void iterator.return(undefined).catch(() => {})
-        }
+        if (!retry) return
       }
     } catch (error: unknown) {
       if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {

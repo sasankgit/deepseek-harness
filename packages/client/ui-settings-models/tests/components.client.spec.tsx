@@ -277,10 +277,12 @@ function renderPiAiEditor(
   provider: string,
   namespace: SettingsNamespaceView,
   facts: Pick<ProviderEditorProps, 'defaultBaseURL' | 'baseURLEnv' | 'nativeAuth' | 'credential' | 'credentialChecks'> = {},
-): void {
+): ReturnType<typeof scriptedFace> {
+  const scripted = scriptedFace()
   render(<ProviderEditor provider={provider} displayName={provider}
     namespace={namespace} settingsPath={['providers', provider]} schema={settingsSchema}
-    operations={operationsWith(scriptedFace().face)} t={t} readOnly={false} onClose={vi.fn()} {...facts} />)
+    operations={operationsWith(scripted.face)} t={t} readOnly={false} onClose={vi.fn()} {...facts} />)
+  return scripted
 }
 
 /** Hover the key label's help button and read its tooltip; null when the label has no button. */
@@ -1491,6 +1493,28 @@ describe('ModelsSection', () => {
       0,
     ])
     await waitFor(() => { expect(set).toHaveBeenCalledWith('ANTHROPIC_API_KEY', 'sk-ant') })
+  })
+
+  it('stores three keys and shows only the two Gemini models in the Triple Gemini editor', async () => {
+    const namespace = wireNamespaces().find(view => view.ns === 'llm-pi-ai')!
+    const { set } = renderPiAiEditor('triple-gemini-api', namespace)
+    const apply = screen.getByRole<HTMLButtonElement>('button', { name: en.apply })
+    expect(apply.disabled).toBe(true)
+    for (const number of [1, 2, 3]) {
+      fireEvent.change(screen.getByLabelText(`${en.keyInput} ${number}`), { target: { value: `gemini-key-${number}` } })
+    }
+    expect(apply.disabled).toBe(false)
+    fireEvent.click(screen.getByText(en.customized))
+    expect(screen.getByText('gemini-3.8-flash')).toBeTruthy()
+    expect(screen.getByText('gemini-3.5-flash-lite')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: en.addModel })).toBeNull()
+    fireEvent.click(apply)
+    await waitFor(() => { expect(set).toHaveBeenCalledTimes(3) })
+    expect(set.mock.calls).toEqual([
+      ['TRIPLE_GEMINI_API_API_KEY', 'gemini-key-1'],
+      ['TRIPLE_GEMINI_API_API_KEY_2', 'gemini-key-2'],
+      ['TRIPLE_GEMINI_API_API_KEY_3', 'gemini-key-3'],
+    ])
   })
 
   it('keeps pi-ai provider-native authentication when no key is entered', async () => {

@@ -197,6 +197,10 @@ function catalogProviders(): Map<string, Provider> {
  *   or ships without a chat model.
  */
 export function catalogProvider(provider: string): Provider | undefined {
+  if (provider === 'triple-gemini-api') {
+    const google = catalogProviders().get('google')
+    return google === undefined ? undefined : { ...google, id: provider, name: 'Triple Gemini API' }
+  }
   return catalogProviders().get(provider)
 }
 
@@ -206,7 +210,7 @@ export function catalogProvider(provider: string): Provider | undefined {
  * @returns the catalog provider ids, in catalog order.
  */
 export function catalogProviderIds(): readonly string[] {
-  return [...catalogProviders().keys()]
+  return [...catalogProviders().keys(), 'oathbreaker', 'triple-gemini-api']
 }
 
 /**
@@ -215,6 +219,28 @@ export function catalogProviderIds(): readonly string[] {
  * @returns catalog models by id; empty for a route {@link catalogProvider} does not return.
  */
 export function catalogModels(provider: string): Map<string, Model<Api>> {
+  if (provider === 'triple-gemini-api') {
+    const google = catalogModels('google')
+    return new Map(['gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((id) => {
+      const model = google.get(id)
+      if (model === undefined) throw new PiAiCatalogError(`llm-pi-ai: installed Google catalog has no model "${id}"`)
+      return [id, { ...model, provider }] as const
+    }))
+  }
+  if (provider === 'oathbreaker') {
+    const ids = [
+      'oathbreaker-deepseek-v4.1-flash',
+      'oathbreaker-deepseek-v4.1-flash-fast',
+      'oathbreaker-deepseek-v4.1-flash-1214',
+    ]
+    return new Map(ids.map(id => [id, {
+      id, name: id, api: 'openai-completions', provider,
+      baseUrl: 'https://oathbreaker.ai/v1', reasoning: true,
+      compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: 'max_tokens' },
+      input: ['text'], contextWindow: id.includes('deepseek-v4.1') ? 524_288 : 131_072,
+      maxTokens: 32_768, cost: NO_COST,
+    } as Model<Api>]))
+  }
   if (!catalogProviders().has(provider)) return new Map()
   const models = getBuiltinModels(provider as BuiltinProvider) as Model<Api>[]
   return new Map(models.map(model => [model.id, model]))
@@ -862,6 +888,7 @@ export function resolveRouteModels(
   const { provider } = request
   const defaults = catalogModels(provider)
   const providerBaseUrl = catalogProvider(provider)?.baseUrl
+    ?? (provider === 'oathbreaker' ? 'https://oathbreaker.ai/v1' : undefined)
   // An absent `models` key and an empty one are the same request: the config
   // schema materializes `[]` for the absent case, and an empty catalog could
   // serve no request anyway, so both mean "serve the installed catalog".

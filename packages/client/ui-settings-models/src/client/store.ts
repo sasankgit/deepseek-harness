@@ -271,8 +271,12 @@ export class ModelsSettingsStore {
           && catalog.value.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)
       }
     }
-    const refs = [...new Set(rows.filter(row => row.entry.provider !== 'deepseek-account').flatMap(row =>
-      row.apiKeyEnv === undefined ? [deriveKeyRef(row.entry.provider), ...row.entry.nativeAuth?.env ?? []] : [row.apiKeyEnv]))]
+    const refs = [...new Set(rows.filter(row => row.entry.provider !== 'deepseek-account').flatMap((row) => {
+      const primary = row.apiKeyEnv ?? deriveKeyRef(row.entry.provider)
+      return row.entry.provider === 'triple-gemini-api'
+        ? [primary, `${primary}_2`, `${primary}_3`]
+        : row.apiKeyEnv === undefined ? [primary, ...row.entry.nativeAuth?.env ?? []] : [primary]
+    }))]
     const credentials: Record<string, CredentialInfo> = {}
     let credentialError: string | null = null
     // credentials.describe accepts at most 64 references per request.
@@ -299,7 +303,9 @@ export class ModelsSettingsStore {
           ...named === undefined ? {} : { credential: named },
           ...derived === undefined ? {} : { derivedCredential: derived },
           ...credentialError === null ? { credentialChecks: Object.fromEntries(
-            (row.apiKeyEnv === undefined ? row.entry.nativeAuth?.env ?? [] : [row.apiKeyEnv])
+            (row.entry.provider === 'triple-gemini-api'
+              ? [row.apiKeyEnv ?? deriveKeyRef(row.entry.provider), `${row.apiKeyEnv ?? deriveKeyRef(row.entry.provider)}_2`, `${row.apiKeyEnv ?? deriveKeyRef(row.entry.provider)}_3`]
+              : row.apiKeyEnv === undefined ? row.entry.nativeAuth?.env ?? [] : [row.apiKeyEnv])
               .flatMap((ref) => {
                 const info = credentials[ref]
                 return info === undefined ? [] : [[ref, info] as const]
@@ -341,6 +347,10 @@ export class ModelsSettingsStore {
 export function providerUsable(row: ProviderRow): boolean {
   if (!row.entry.active) return false
   if (row.entry.provider === 'deepseek-account') return row.accountAvailable === true
+  if (row.entry.provider === 'triple-gemini-api') {
+    const base = row.apiKeyEnv ?? deriveKeyRef(row.entry.provider)
+    return [base, `${base}_2`, `${base}_3`].every(ref => row.credentialChecks?.[ref]?.configured === true)
+  }
   if (row.apiKeyEnv === undefined) return true
   return row.credential?.configured === true
 }

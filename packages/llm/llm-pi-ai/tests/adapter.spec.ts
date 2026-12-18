@@ -15,6 +15,7 @@ import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { DEFAULT_MAX_REQUEST_IMAGE_BYTES, resolveProfiles } from '../src/config.ts'
+import { catalogModels } from '../src/catalog.ts'
 import { memoryAuth } from './auth-double.ts'
 import { assemble } from './assemble.ts'
 import { anthropicTextEvents, closeMockServers, mockServer, textEvents } from './mock-server.ts'
@@ -74,6 +75,56 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it.each(['rate limit', 'quota exceeded'])('moves a Gemini key to the back on %s and retries with the next key', async (message) => {
+    const server = await mockServer([
+      { status: 429, body: JSON.stringify({ error: { message } }) },
+      { events: [JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hello' }], role: 'model' }, finishReason: 'STOP' }] })] },
+      { events: [JSON.stringify({ candidates: [{ content: { parts: [{ text: 'again' }], role: 'model' }, finishReason: 'STOP' }] })] },
+    ])
+    const model = catalogModels('triple-gemini-api').keys().next().value
+    if (model === undefined) throw new Error('the installed Google catalog has no Gemini model')
+    const profiles = resolveProfiles({ 'triple-gemini-api': { baseURL: `${server.url}/v1beta` } })
+    const adapter = new PiAiAdapter({
+      profiles: () => profiles,
+      resolveApiKey: (_provider, _profile, slot) => Promise.resolve(`key-${slot}`),
+      auth: memoryAuth(),
+    })
+    const messages = [createUserMessage({
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'model', provider: 'google', model },
+    })]
+    const first = []
+    for await (const chunk of adapter.stream({ provider: 'triple-gemini-api', model, messages })) first.push(chunk)
+    const second = []
+    for await (const chunk of adapter.stream({ provider: 'triple-gemini-api', model, messages })) second.push(chunk)
+    expect(first).toContainEqual({ type: 'text-delta', index: 0, text: 'hello' })
+    expect(second).toContainEqual({ type: 'text-delta', index: 0, text: 'again' })
+    expect(server.headers.map(headers => headers['x-goog-api-key'])).toEqual(['key-1', 'key-2', 'key-2'])
+  })
+
+  it('tries the third Gemini key when the first two receive Gemini high-demand 503 errors', async () => {
+    const server = await mockServer([
+      { status: 503, body: JSON.stringify({ error: { code: 503, message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', status: 'UNAVAILABLE' } }) },
+      { status: 503, body: JSON.stringify({ error: { code: 503, message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', status: 'UNAVAILABLE' } }) },
+      { events: [JSON.stringify({ candidates: [{ content: { parts: [{ text: 'third' }], role: 'model' }, finishReason: 'STOP' }] })] },
+    ])
+    const model = 'gemini-3.5-flash-lite'
+    const profiles = resolveProfiles({ 'triple-gemini-api': { baseURL: `${server.url}/v1beta` } })
+    const adapter = new PiAiAdapter({
+      profiles: () => profiles,
+      resolveApiKey: (_provider, _profile, slot) => Promise.resolve(`key-${slot}`),
+      auth: memoryAuth(),
+    })
+    const messages = [createUserMessage({
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'model', provider: 'google', model },
+    })]
+    const chunks = []
+    for await (const chunk of adapter.stream({ provider: 'triple-gemini-api', model, messages })) chunks.push(chunk)
+    expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: 'third' })
+    expect(server.headers.map(headers => headers['x-goog-api-key'])).toEqual(['key-1', 'key-2', 'key-3'])
+  })
+
   it.each(['single', 'fallback'] as const)('sends OpenRouter %s routing to Chat Completions', async (mode) => {
     const server = await mockServer([{ events: textEvents }])
     const primary = 'example/primary:free'

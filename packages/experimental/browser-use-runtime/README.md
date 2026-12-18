@@ -33,7 +33,7 @@ MCP providers use `mountSessionMcp` from `@deepseek-ai/dsh-experimental-browser-
 
 The helper registers `/browser disconnect` for the owning Agent. Selecting `/browser` from the slash-command menu runs the same action. It closes that Session's MCP client, waits for its operations, and disposes its scoped tools without ending the Session; externally owned browser processes remain open.
 
-A busy attachment skips startup permanently for that live activation while its other work continues. Releasing the attachment does not retry skipped activations; a newly created or resumed Agent can acquire it. Startup failure or cancellation rejects Agent creation or resume and triggers creation rollback, including client cleanup. Reconnection is disabled. Loading or reloading a provider applies only to future Agent activations.
+A Session that starts while the attachment is busy can continue its other work. After the owner releases the browser, run `/browser connect` in the intended Session to discover and register its browser tools. A busy connection request identifies the current owner when available. Startup failure or cancellation rejects Agent creation or resume and cleans up the client. Loading or reloading a provider applies to future Agent activations.
 
 Callers can inspect prompt assembly and scoped tool definitions after awaited Agent creation or resume completes.
 

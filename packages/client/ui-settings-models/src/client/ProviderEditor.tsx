@@ -180,6 +180,8 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const { namespace, schema, settingsPath, operations, t } = props
   const [draft, setDraft] = useState<Record<string, unknown>>(() => draftAt(schema, namespace, settingsPath))
   const [keyDraft, setKeyDraft] = useState('')
+  const [secondKeyDraft, setSecondKeyDraft] = useState('')
+  const [thirdKeyDraft, setThirdKeyDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [listBusy, setListBusy] = useState(false)
   const { onBusyChange } = props
@@ -236,17 +238,25 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     validateDeepSeekModels(value) ?? (editsReasoning ? validateReasoningEfforts(value) : undefined)
   const modelFailure = validateModels(schema.getPath(draft, ['models']))
   const isOpenRouter = layout === 'pi-ai' && props.provider === 'openrouter'
+  const isTripleGemini = layout === 'pi-ai' && props.provider === 'triple-gemini-api'
   const routing = isOpenRouter ? stringAt(draft, 'openRouterModelMode') : undefined
   const openRouterMode = routing === 'single' || routing === 'fallback' ? routing : undefined
   const modelCount = modelDrafts(schema.getPath(draft, ['models'])).length
   const invalidMode = openRouterMode === 'single' ? modelCount !== 1
     : openRouterMode === 'fallback' && modelCount < 2
   const keyFailure = apiKeyFailure(keyDraft)
+  const secondKeyFailure = isTripleGemini ? apiKeyFailure(secondKeyDraft) : undefined
+  const thirdKeyFailure = isTripleGemini ? apiKeyFailure(thirdKeyDraft) : undefined
   // What a probe or a write must carry: the typed key with paste whitespace
   // removed. A blank field yields an empty string, which both call sites read
   // as "no key supplied" rather than as a key — that is how a card whose
   // provider already has a stored key is edited without re-entering it.
   const keyValue = keyDraft.trim()
+  const secondKeyValue = secondKeyDraft.trim()
+  const thirdKeyValue = thirdKeyDraft.trim()
+  const missingTripleKeys = isTripleGemini && [keyValue, secondKeyValue, thirdKeyValue].some((value, index) =>
+    value.length === 0 && (fallback === undefined
+      || props.credentialChecks?.[index === 0 ? keyRef : `${keyRef}_${index + 1}`]?.configured === false))
   const credentialRequiredFailure = props.credentialRequired === true
     && keyDraft.length > 0 && keyValue.length === 0
     ? 'keyRequired' as const
@@ -316,7 +326,17 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       const stored = await operations.storeCredential(keyRef, keyValue)
       if (stored !== undefined) return stored
     }
+    if (isTripleGemini && secondKeyValue.length > 0) {
+      const stored = await operations.storeCredential(`${keyRef}_2`, secondKeyValue)
+      if (stored !== undefined) return stored
+    }
+    if (isTripleGemini && thirdKeyValue.length > 0) {
+      const stored = await operations.storeCredential(`${keyRef}_3`, thirdKeyValue)
+      if (stored !== undefined) return stored
+    }
     setKeyDraft('')
+    setSecondKeyDraft('')
+    setThirdKeyDraft('')
     return undefined
   }
 
@@ -426,17 +446,17 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
           ? null
           : <div className={styles['field']}>
             <span className={styles['fieldLabel']}>
-              {t('keyInput')}
+              {isTripleGemini ? `${t('keyInput')} 1` : t('keyInput')}
               {authHelp}
             </span>
             <ApiKeyInput
               t={t}
               value={keyDraft}
               placeholder={keyPlaceholder}
-              aria-label={t('keyInput')}
+              aria-label={isTripleGemini ? `${t('keyInput')} 1` : t('keyInput')}
               aria-invalid={shownKeyFailure !== undefined}
               aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
-              required={props.credentialRequired === true}
+              required={props.credentialRequired === true || (isTripleGemini && fallback === undefined)}
               autoFocus={props.autoFocusCredential === true}
               disabled={disabled}
               onChange={(event) => { setKeyDraft(event.target.value) }}
@@ -444,6 +464,20 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
             {shownKeyFailure === undefined ? null : <p className={styles['error']}>{t(shownKeyFailure)}</p>}
           </div>}
+        {isTripleGemini ? ([
+          [2, secondKeyDraft, setSecondKeyDraft, secondKeyFailure],
+          [3, thirdKeyDraft, setThirdKeyDraft, thirdKeyFailure],
+        ] as const).map(([number, value, setValue, keyError]) => (
+          <div key={number} className={styles['field']}>
+            <span className={styles['fieldLabel']}>{`${t('keyInput')} ${number}`}</span>
+            <ApiKeyInput t={t} value={value}
+              placeholder={props.credentialChecks?.[`${keyRef}_${number}`]?.configured === true ? t('keyPlaceholderSaved') : t('keyPlaceholder')}
+              aria-label={`${t('keyInput')} ${number}`} aria-invalid={keyError !== undefined}
+              required={fallback === undefined || props.credentialChecks?.[`${keyRef}_${number}`]?.configured === false} disabled={disabled}
+              onChange={(event) => { setValue(event.target.value) }} />
+            {keyError === undefined ? null : <p className={styles['error']}>{t(keyError)}</p>}
+          </div>
+        )) : null}
         {isOpenRouter && props.credentialOnly !== true ? (
           <label className={styles['field']}>
             <span className={styles['fieldLabel']}>{t('openRouterMode')}</span>
@@ -535,29 +569,35 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {/* Both families edit the same rows through the same contract; only
                 the extras differ — DeepSeek's inherited capacities, pi-ai's
                 endpoint interrogation. */}
-            {family === 'deepseek'
-              ? (
-                <DeepSeekModelsEditor
-                  {...catalogProps}
-                  defaultContextWindow={typeof defaultContextWindow === 'number'
-                    ? defaultContextWindow
-                    : undefined}
-                  defaultMaxTokens={typeof defaultMaxTokens === 'number' ? defaultMaxTokens : undefined}
-                />
-              )
-              : (
-                <ModelListEditor
-                  {...catalogProps}
-                  catalogProvider={props.declared === true ? undefined : props.provider}
-                  reasoningLevels={reasoningLevels}
-                  defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
-                  probe={probe}
-                  selection={openRouterMode}
-                  probeBlocked={keyFailure}
-                  operations={operations}
-                  onBusyChange={setListBusy}
-                />
-              )}
+            {isTripleGemini
+              ? <div className={styles['field']}>
+                <span className={styles['fieldLabel']}>{t('models')}</span>
+                <span>gemini-3.8-flash</span>
+                <span>gemini-3.5-flash-lite</span>
+              </div>
+              : family === 'deepseek'
+                ? (
+                  <DeepSeekModelsEditor
+                    {...catalogProps}
+                    defaultContextWindow={typeof defaultContextWindow === 'number'
+                      ? defaultContextWindow
+                      : undefined}
+                    defaultMaxTokens={typeof defaultMaxTokens === 'number' ? defaultMaxTokens : undefined}
+                  />
+                )
+                : (
+                  <ModelListEditor
+                    {...catalogProps}
+                    catalogProvider={props.declared === true ? undefined : props.provider}
+                    reasoningLevels={reasoningLevels}
+                    defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
+                    probe={probe}
+                    selection={openRouterMode}
+                    probeBlocked={keyFailure}
+                    operations={operations}
+                    onBusyChange={setListBusy}
+                  />
+                )}
           </div>
         </details>}
       </>
@@ -593,6 +633,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
         submitDisabled={disabled || layout === 'unknown'
           || (props.credentialOnly !== true && (modelFailure !== undefined || invalidMode))
           || shownKeyFailure !== undefined
+          || secondKeyFailure !== undefined || thirdKeyFailure !== undefined || missingTripleKeys
           || (props.credentialRequired === true && keyValue.length === 0)}
         submitLabelKey={props.submitLabelKey ?? 'apply'}
         submitBusyLabelKey={props.submitBusyLabelKey ?? 'applying'}

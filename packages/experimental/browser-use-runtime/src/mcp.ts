@@ -99,13 +99,13 @@ export interface SessionMcpOptions {
 }
 
 interface ClientState {
-  status: 'ready' | 'blocked'
+  status: 'ready' | 'blocked' | 'disconnected'
   mask?: Scope
 }
 
 /**
  * Await one MCP client during each future Agent's creation.
- * A busy attachment leaves that activation without browser tools; its other turns continue.
+ * A busy attachment leaves the Session without browser tools until it explicitly connects.
  * Calls are serialized per Session; unload closes every server before releasing registration.
  * @param ctx - provider context supplying browser use, Agents, commands, tools, prompt assembly, and working directories.
  * @param options - provider identity, attachment exclusivity, and executable configuration.
@@ -198,7 +198,8 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
           return {
             value: scope,
             close() {
-              clients.delete(agent)
+              const state = clients.get(agent)
+              if (state !== undefined) state.status = 'disconnected'
               return scope.dispose()
             },
           }
@@ -216,32 +217,48 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
       clients.clear()
     }
   }, `${options.name}.sessions`)
+  const connect = async (agent: Agent, state: ClientState, signal?: AbortSignal): Promise<void> => {
+    await resources.get(agent, signal)
+    state.status = 'ready'
+    await state.mask?.dispose()
+    delete state.mask
+  }
+
   ctx.effect(() => ctx.commands.register({
     name: 'browser',
-    description: 'Disconnect this Session’s browser.',
+    description: 'Disconnect this Session’s browser. Use /browser connect to connect again.',
     handler: async ({ agent, rawInput, signal }) => {
-      if (rawInput.trim() !== '' && rawInput.trim() !== 'disconnect') {
-        return { kind: 'error', text: 'Usage: /browser disconnect' }
-      }
+      const action = rawInput.trim()
       signal.throwIfAborted()
+      if (action === 'connect') {
+        const state = clients.get(agent)
+        if (state === undefined) return { kind: 'error', text: 'Reopen this Session to initialize browser support.' }
+        if (!resources.available(agent)) {
+          return { kind: 'error', text: `The browser is already reserved by another Session.${ownerDetail()}` }
+        }
+        await connect(agent, state, signal)
+        return { kind: 'success', text: 'Browser connected; its tools are available in this Session.' }
+      }
+      if (action !== '' && action !== 'disconnect') {
+        return { kind: 'error', text: 'Usage: /browser connect or /browser disconnect' }
+      }
       const released = await resources.release(agent)
       if (!released) return { kind: 'success', text: 'This Session has no active browser connection.' }
       return { kind: 'success', text: 'Browser disconnected; its tools were removed from this Session.' }
     },
-  }), `${options.name}.disconnect-command`)
+  }), `${options.name}.browser-command`)
   ctx.on('agent/created', async ({ agent, signal }) => {
-    const state: ClientState = { status: resources.available(agent) ? 'ready' : 'blocked' }
+    const state: ClientState = { status: resources.available(agent) ? 'disconnected' : 'blocked' }
+    clients.set(agent, state)
     agent.ctx.effect(() => async () => {
       clients.delete(agent)
       await state.mask?.dispose()
     }, `${options.name}.activation`)
     if (state.status === 'blocked') {
-      clients.set(agent, state)
       refreshBlockedMasks()
       return
     }
-    await resources.get(agent, signal)
-    clients.set(agent, state)
+    await connect(agent, state, signal)
   }, { prepend: true })
   ctx.on('tools/change', refreshBlockedMasks)
   ctx.on('tools/execute', async (exec, next) => {

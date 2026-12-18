@@ -10,7 +10,16 @@ import { PROVIDER_DATA } from './provider-data.generated.ts'
  * @returns Known metadata, or only a fixed public endpoint for an unrecorded provider.
  */
 export function providerDefaultsOf(provider: Provider): Pick<LlmConfigurableProvider, 'nativeAuth' | 'defaultBaseURL' | 'baseURLEnv'> {
+  if (provider.id === 'triple-gemini-api') {
+    return {
+      ...providerDefaultsOf({ ...provider, id: 'google' }),
+      nativeAuth: { env: ['TRIPLE_GEMINI_API_API_KEY', 'TRIPLE_GEMINI_API_API_KEY_2', 'TRIPLE_GEMINI_API_API_KEY_3'], oauth: false },
+    }
+  }
   const data = PROVIDER_DATA[provider.id]
+  if (provider.id === 'oathbreaker') {
+    return { defaultBaseURL: 'https://oathbreaker.ai/v1', nativeAuth: { env: ['OATHBREAKER_API_KEY'], oauth: false } }
+  }
   // A consumer can install a newer pi-ai within the dependency range. An
   // unrecorded provider remains configurable without guessed auth metadata.
   if (data === undefined) return provider.baseUrl && !provider.baseUrl.includes('{') ? { defaultBaseURL: provider.baseUrl } : {}
