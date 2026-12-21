@@ -35,7 +35,7 @@ kind: "package-reference"
 
 ### 配置提供方路由
 
-`triple-gemini-api` 路由使用 Google Gemini API，仅提供 `gemini-3.8-flash` 和 `gemini-3.5-flash-lite`。它需要三个凭据引用：`TRIPLE_GEMINI_API_API_KEY` 以及带 `_2`、`_3` 后缀的引用。模型设置页分别保存三个密钥。遇到速率限制、配额耗尽或 Gemini 高负载 503 错误时，当前密钥移到队列末尾；若尚未输出响应内容，则用下一个密钥重试。三个密钥均受限后，调用方收到速率限制错误。配置的 `apiKeyEnv` 会替换第一个引用，并作为其余两个引用的前缀。
+`triple-gemini-api` 路由使用 Google Gemini API，仅提供 `gemini-3.8-flash` 和 `gemini-3.5-flash-lite`。它需要三个凭据引用：`TRIPLE_GEMINI_API_API_KEY` 以及带 `_2`、`_3` 后缀的引用。模型设置页分别保存三个密钥。遇到速率限制、配额耗尽或 Gemini 高负载 503 错误时，当前密钥移到队列末尾；若尚未输出响应内容，则用下一个密钥重试。三个密钥都返回 `QUOTA` 时，第三个密钥会依次等待 3、5、10、20 秒，之后每次等待 30 秒并重试，直到成功或请求取消。其他错误在第三个密钥失败后返回给调用方。配置的 `apiKeyEnv` 会替换第一个引用，并作为其余两个引用的前缀。
 
 每个 profile 都可以设置 `retryPolicy`；省略时使用 normal mode、最多重试五次。`apiKeyEnv` 是按请求经 harness 凭据 seam 解析的凭据引用，因此配置文件绝不包含密钥；解析为空的引用会让请求以 `MISSING_CREDENTIAL` 失败。省略它会让路由保持已配置但无密钥（configured-but-keyless）状态，对已安装目录路由而言即交由 pi-ai 提供方原生的环境发现。
 

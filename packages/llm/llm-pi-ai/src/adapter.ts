@@ -37,6 +37,7 @@ import type {
   SimpleStreamOptions,
   ThinkingLevel,
 } from '@earendil-works/pi-ai'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   attributionHeaders,
   contentHasImage,
@@ -73,6 +74,8 @@ const ANTHROPIC_TOOL_UPDATE_PLACEHOLDER: ToolSchema = {
   description: 'Reserved placeholder that keeps deferred tool loading active; never call this tool.',
   parameters: { type: 'object', properties: {} },
 }
+
+const TRIPLE_GEMINI_QUOTA_RETRY_DELAYS_MS = [3_000, 5_000, 10_000, 20_000, 30_000] as const
 
 /** One resolution's frozen view: the profiles and the collection built from them. */
 interface PiAiSnapshot {
@@ -478,8 +481,11 @@ export class PiAiAdapter extends LlmAdapter {
       const fallback = profile.fallbackModels?.[0] === model.id ? profile.fallbackModels : undefined
       const omitLimit = profile.omitImplicitMaxTokens === true && options.maxTokens === undefined
       const attemptedKeys = new Set<number>()
+      let allKeysReturnedQuota = true
+      let waitingSlot: number | undefined
+      let waitCount = 0
       while (true) {
-        const slot = rotatingKeys ? snapshot.geminiKeyQueue.find(candidate => !attemptedKeys.has(candidate)) : undefined
+        const slot = waitingSlot ?? (rotatingKeys ? snapshot.geminiKeyQueue.find(candidate => !attemptedKeys.has(candidate)) : undefined)
         const apiKey = apiKeys[slot === undefined ? 0 : slot - 1]
         if (slot !== undefined) attemptedKeys.add(slot)
         const events = snapshot.models.streamSimple(model, context, {
@@ -503,6 +509,7 @@ export class PiAiAdapter extends LlmAdapter {
         let exhausted = false
         let emitted = false
         let retry = false
+        let retryDelayMs: number | undefined
         let pendingUsage: StreamChunk | undefined
         try {
           while (true) {
@@ -522,10 +529,23 @@ export class PiAiAdapter extends LlmAdapter {
                 || (result.value.reason.failure.code === 'SERVER'
                   && /\b503\b/.test(result.value.reason.failure.message)
                   && /high demand|UNAVAILABLE/i.test(result.value.reason.failure.message)))) {
-              const position = snapshot.geminiKeyQueue.indexOf(slot)
-              if (position !== -1) snapshot.geminiKeyQueue.push(...snapshot.geminiKeyQueue.splice(position, 1))
-              if (!emitted && attemptedKeys.size < 3 && !options.signal?.aborted) {
+              const quota = result.value.reason.failure.code === 'QUOTA'
+              if (!quota) allKeysReturnedQuota = false
+              const startWaiting = waitingSlot === undefined && quota && allKeysReturnedQuota && attemptedKeys.size === 3
+              if (waitingSlot === undefined && !startWaiting) {
+                const position = snapshot.geminiKeyQueue.indexOf(slot)
+                if (position !== -1) snapshot.geminiKeyQueue.push(...snapshot.geminiKeyQueue.splice(position, 1))
+              }
+              const shouldRetry = !emitted
+                && !options.signal?.aborted
+                && (attemptedKeys.size < 3 || startWaiting || (waitingSlot !== undefined && quota))
+              if (shouldRetry) {
                 retry = true
+                if (startWaiting || waitingSlot !== undefined) {
+                  waitingSlot = slot
+                  retryDelayMs = TRIPLE_GEMINI_QUOTA_RETRY_DELAYS_MS[Math.min(waitCount, TRIPLE_GEMINI_QUOTA_RETRY_DELAYS_MS.length - 1)]
+                  waitCount += 1
+                }
                 exhausted = true
                 await iterator.return(undefined)
                 break
@@ -547,6 +567,7 @@ export class PiAiAdapter extends LlmAdapter {
             void iterator.return(undefined).catch(() => {})
           }
         }
+        if (retryDelayMs !== undefined) await sleep(retryDelayMs, undefined, { signal: watchdog.signal })
         if (!retry) return
       }
     } catch (error: unknown) {

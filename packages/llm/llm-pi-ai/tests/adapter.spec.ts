@@ -125,6 +125,73 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.headers.map(headers => headers['x-goog-api-key'])).toEqual(['key-1', 'key-2', 'key-3'])
   })
 
+  it('waits on the third Gemini key only after all three keys return quota errors', async () => {
+    const quota = { status: 429, body: JSON.stringify({ error: { code: 429, message: 'Quota exceeded for metric: generate_content_free_tier_input_token_count', status: 'RESOURCE_EXHAUSTED' } }) }
+    const server = await mockServer([
+      quota, quota, quota, quota, quota,
+      { events: [JSON.stringify({ candidates: [{ content: { parts: [{ text: 'recovered' }], role: 'model' }, finishReason: 'STOP' }] })] },
+      { events: [JSON.stringify({ candidates: [{ content: { parts: [{ text: 'next' }], role: 'model' }, finishReason: 'STOP' }] })] },
+    ])
+    const model = 'gemini-3.5-flash-lite'
+    const profiles = resolveProfiles({ 'triple-gemini-api': {
+      baseURL: `${server.url}/v1beta`,
+    } })
+    const adapter = new PiAiAdapter({
+      profiles: () => profiles,
+      resolveApiKey: (_provider, _profile, slot) => Promise.resolve(`key-${slot}`),
+      auth: memoryAuth(),
+    })
+    const messages = [createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'model', provider: 'google', model } })]
+    const chunks = []
+    for await (const chunk of adapter.stream({ provider: 'triple-gemini-api', model, messages })) chunks.push(chunk)
+    const next = []
+    for await (const chunk of adapter.stream({ provider: 'triple-gemini-api', model, messages })) next.push(chunk)
+    expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: 'recovered' })
+    expect(next).toContainEqual({ type: 'text-delta', index: 0, text: 'next' })
+    expect(server.headers.map(headers => headers['x-goog-api-key'])).toEqual(['key-1', 'key-2', 'key-3', 'key-3', 'key-3', 'key-3', 'key-3'])
+  }, 30_000)
+
+  it('does not wait when the three Gemini keys return different failure classes', async () => {
+    const quota = { status: 429, body: JSON.stringify({ error: { message: 'quota exceeded' } }) }
+    const server = await mockServer([quota, { status: 429, body: JSON.stringify({ error: { message: 'rate limit' } }) }, quota])
+    const model = 'gemini-3.5-flash-lite'
+    const profiles = resolveProfiles({ 'triple-gemini-api': {
+      baseURL: `${server.url}/v1beta`,
+    } })
+    const adapter = new PiAiAdapter({
+      profiles: () => profiles,
+      resolveApiKey: (_provider, _profile, slot) => Promise.resolve(`key-${slot}`),
+      auth: memoryAuth(),
+    })
+    const messages = [createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'model', provider: 'google', model } })]
+    const chunks = []
+    for await (const chunk of adapter.stream({ provider: 'triple-gemini-api', model, messages })) chunks.push(chunk)
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'QUOTA' } } })
+    expect(server.headers.map(headers => headers['x-goog-api-key'])).toEqual(['key-1', 'key-2', 'key-3'])
+  })
+
+  it('stops the Triple Gemini quota wait when the caller cancels', async () => {
+    const quota = { status: 429, body: JSON.stringify({ error: { message: 'quota exceeded' } }) }
+    const server = await mockServer([quota, quota, quota])
+    const model = 'gemini-3.5-flash-lite'
+    const profiles = resolveProfiles({ 'triple-gemini-api': {
+      baseURL: `${server.url}/v1beta`,
+    } })
+    const adapter = new PiAiAdapter({
+      profiles: () => profiles,
+      resolveApiKey: (_provider, _profile, slot) => Promise.resolve(`key-${slot}`),
+      auth: memoryAuth(),
+    })
+    const controller = new AbortController()
+    const messages = [createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'model', provider: 'google', model } })]
+    const running = (async () => {
+      for await (const _chunk of adapter.stream({ provider: 'triple-gemini-api', model, messages, signal: controller.signal })) { /* drain */ }
+    })()
+    await vi.waitFor(() => { expect(server.requests).toHaveLength(3) })
+    controller.abort()
+    await expect(running).rejects.toMatchObject({ code: 'ABORTED' })
+  })
+
   it.each(['single', 'fallback'] as const)('sends OpenRouter %s routing to Chat Completions', async (mode) => {
     const server = await mockServer([{ events: textEvents }])
     const primary = 'example/primary:free'

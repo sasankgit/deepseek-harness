@@ -1,5 +1,13 @@
 $ErrorActionPreference = 'Stop'
 
+$currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($currentIdentity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
+    Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -Verb RunAs
+    exit
+}
+
 $root = $PSScriptRoot
 $env:DSH_HOME = Join-Path $root '.dsh'
 $env:PATH = (Join-Path $root 'tools') + ';' + $env:PATH
