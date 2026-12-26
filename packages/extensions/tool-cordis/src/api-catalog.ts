@@ -603,6 +603,29 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'name', description: 'provider-owned name used in registration diagnostics.' }],
         returns: 'the effect disposer for this exact registration.',
       },
+      {
+        signature: 'setRefresh(refresh: () => Promise<BrowserUseRefreshValue>): void',
+        description: 'Install the active provider\'s refresh operation, replacing any prior one. The provider replaces its browser tool connections according to its ownership mode.',
+        parameters: [{ name: 'refresh', description: 'the provider\'s refresh operation.' }],
+      },
+      {
+        signature: 'setActivity(report: () => boolean): void',
+        description: 'Install the active provider\'s activity reporter, replacing any prior one.',
+        parameters: [{ name: 'report', description: 'reads whether a browser action is mid-flight in the provider.' }],
+      },
+      {
+        signature: '@Remote(\'status\') status(): BrowserUseStatus',
+        description: 'Read the Refresh-tools status on a human\'s behalf.',
+        parameters: [],
+        returns: 'whether a browser action is mid-flight in the active provider.',
+      },
+      {
+        signature: '@Remote(\'refresh\') async refresh(): Promise<BrowserUseRefreshValue>',
+        description: 'Refresh the active browser provider\'s tool connections on a human\'s behalf.',
+        parameters: [],
+        returns: 'whether a browser action was interrupted.',
+        throws: ['{@link RemoteError} code `browser-use/unavailable` when no provider is registered.'],
+      },
     ],
   },
   {
@@ -5770,6 +5793,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BrowserUseProviderName',
     declaration: 'export type BrowserUseProviderName = Branded<\'BrowserUseProviderName\'>;',
+  },
+  {
+    name: 'BrowserUseRefreshValue',
+    declaration: 'export interface BrowserUseRefreshValue {\n    readonly interrupted: boolean;\n}',
+  },
+  {
+    name: 'BrowserUseStatus',
+    declaration: 'export interface BrowserUseStatus {\n    readonly running: boolean;\n}',
   },
   {
     name: 'BundleDetail',

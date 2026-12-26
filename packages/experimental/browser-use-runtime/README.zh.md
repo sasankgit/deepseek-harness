@@ -35,6 +35,8 @@ MCP 提供方使用 `@deepseek-ai/dsh-experimental-browser-use-runtime/mcp` 中�
 
 调用方在等待 Agent 创建或恢复完成后，即可检查提示词组装和作用域工具定义。
 
+在 profile 内共享外部浏览器的提供方使用 `mountSharedMcp`。它在提供方上下文中注册一个 MCP 客户端。该上下文中的所有 Session 都继承工具目录。**刷新工具**会替换共享客户端，活动 Session 可以继续使用。
+
 指向此服务器的浏览器工具调用与资源请求使用同一队列，且要求调用 Session 自己拥有连接。所有权错误会报告请求的 Session 和已连接浏览器所有者的 Session ID；没有实时 Session 的调用会单独说明。其他 MCP 服务器仍可使用。没有所有权时会省略继承的服务器指导；共享服务器名称目录保留常规作用域行为。
 
 -----

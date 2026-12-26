@@ -112,6 +112,9 @@
       "path": "../account-controller"
     },
     {
+      "path": "../../browser-use/browser-use"
+    },
+    {
       "path": "../../credentials/deepseek-account"
     }
   ]

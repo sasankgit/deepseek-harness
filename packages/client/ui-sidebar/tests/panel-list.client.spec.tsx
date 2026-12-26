@@ -56,6 +56,12 @@ async function bench(collapsed = false, track?: TrackProductEvent) {
       ctx.provide('layout', layout)
       ctx.provide('uiWorkspace', { startSession: vi.fn() } as never)
       ctx.provide('locale', locale)
+      const browserUseRemote = {
+        status: async () => ({ ok: true as const, value: { running: false } }),
+        refresh: async () => ({ ok: true as const, value: { interrupted: false } }),
+      }
+      ctx.provide('remote', { browserUse: browserUseRemote } as never)
+      ctx.provide('remote.browserUse', browserUseRemote as never)
       if (track !== undefined) ctx.provide('productAnalytics', { track } as never)
       ctx.effect(() => locale.register('common', { zh: commonZh, en: commonEn }), 'panel test: common locale')
       ctx.effect(() => locale.register('sidebar-panel-test', {

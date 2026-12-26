@@ -1,5 +1,5 @@
 ---
-description: "Operate Chromium through Chrome DevTools MCP with separate browser state for each live Session."
+description: "Inspect and control Chromium through Chrome DevTools MCP."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use Chrome DevTools MCP to inspect pages and operate Chromium through its upstream tools. The provider initializes a Session's MCP connection before creation or resume completes and retains it across turns. Launch a separate browser or attach one Session to an existing browser with its current tabs and login state. This published experimental package activates only when explicitly mounted.
+Use Chrome DevTools MCP to inspect and operate Chromium. Launch an isolated browser per Session, attach one Session to a debugging endpoint, or share a running Chrome instance using auto-connect. This experimental package activates when explicitly mounted.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Use Chrome DevTools MCP to inspect pages and operate Chromium through its upstre
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount both entries before creating or resuming a Session, in a profile composition that supplies Agents, tools, system prompts, and the working-directory service. Loading or reloading this provider does not adopt Sessions that are already active. Browser installation follows the upstream runtime; select an existing Chromium installation with `executablePath`.
+Mount both entries in a profile composition that supplies Agents, tools, system prompts, and the working-directory service. Launch and endpoint attachment initialize when a Session is created or resumed. Select an existing Chromium installation for launch with `executablePath`.
 
 ```yaml
 - name: '@deepseek-ai/dsh-browser-use'
@@ -47,7 +47,7 @@ For signed-in Chrome 144 or later, enable remote debugging at `chrome://inspect/
     channel: stable
 ```
 
-Chrome asks to allow each connection. Approving gives that Session control of the browser until it disconnects; only one live Session can hold the connection at a time. Select the channel that matches the running Chrome installation.
+Chrome asks for permission when the provider first uses the browser. All chats in the profile share the same Chrome connection, open tabs, selected page, and signed-in state. Select the channel that matches the running Chrome installation. **Refresh tools** reconnects the MCP server for every chat without closing Chrome or its tabs. Chrome may ask for permission again on the next browser action.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -72,7 +72,7 @@ When configuring the system prompt's `toolOrder` for the whole process, leave br
 
 The provider resolves its pinned npm entry and starts it under the current Node executable. A temporary protocol probe may precede the serving process. The [shared runtime](../browser-use-runtime/README.md) owns awaited Agent initialization, per-Session serialization, and cleanup; the [MCP client](../../mcp/mcp-client/README.md) owns transport, discovery, and result projection.
 
-Browser state survives turns while its live Session remains attached. The MCP server starts in the Session's validated current working directory and retains that launch directory after later Session directory changes. Disposal waits for server shutdown before releasing resources. Resume after reload starts fresh browser runtime state; stored conversation history does not restore cookies or pages.
+Launch and endpoint attachment start the MCP server in the Session's validated current working directory. Auto-connect starts one MCP server in the Harness process's working directory and publishes its tools at profile scope. Chat creation and disposal do not restart that server.
 
 </details>
 
@@ -94,7 +94,7 @@ Browser state survives turns while its live Session remains attached. The MCP se
 
 #### What the model sees
 
-Tools retain upstream descriptions and JSON schemas under `mcp__chrome-devtools-mcp__<tool>` names. Text and screenshots use the normal tool-result pipeline and Session log. Screenshots require an attachment store and an image-capable model route; other routes receive the MCP image diagnostic. The MCP client also exposes resource helpers and attributed server instructions. Browser instructions are shown only after this Session owns a connection; targeted resource requests enforce the same ownership.
+Tools retain upstream descriptions and JSON schemas under `mcp__chrome-devtools-mcp__<tool>` names. Text and screenshots use the normal tool-result pipeline and Session log. Screenshots require an attachment store and an image-capable model route. The MCP client exposes resource helpers and attributed server instructions in the same scope as its tools.
 
 #### Token effect
 
@@ -111,7 +111,7 @@ An unchanged catalog preserves its tool-definition prefix. Results append to his
 The integration retains the pinned server's browser and tool restrictions.
 
 - Chromium only; Firefox and WebKit are not selectable.
-- Startup failure or cancellation rejects Session creation or resume and triggers client cleanup. A disconnected client is not retried; after fixing the cause, create a new Session or unload and resume the existing one.
+- Startup failure or cancellation in launch or endpoint attachment mode rejects Session creation or resume and triggers client cleanup. In auto-connect mode, a failed MCP startup leaves chats usable. Use **Refresh tools** to retry discovery.
 - Attachment exclusivity is local to this provider instance. Other processes and browser users can still modify the same pages.
 - The shared resource-server inventory can show inherited server names; it does not grant access to another Session's browser.
 - Cancellation does not undo navigation, clicks, or other actions already delivered to the browser.

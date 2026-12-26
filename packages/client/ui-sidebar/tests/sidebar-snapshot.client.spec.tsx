@@ -43,6 +43,12 @@ async function bench(options: { locale?: 'en' } = {}) {
   runtime.ctx.provide('shortcuts', { catalog: createSnapshotStore([]) } as never)
   runtime.ctx.provide('layout', { toggleSidebar: vi.fn() })
   runtime.ctx.provide('uiWorkspace', { startSession: vi.fn() } as never)
+  const browserUseRemote = {
+    status: async () => ({ ok: true as const, value: { running: false } }),
+    refresh: async () => ({ ok: true as const, value: { interrupted: false } }),
+  }
+  runtime.ctx.provide('remote', { browserUse: browserUseRemote } as never)
+  runtime.ctx.provide('remote.browserUse', browserUseRemote as never)
   const locale = new LocaleRuntime(runtime.ctx)
   locale.register('common', { zh: commonZh, en: commonEn })
   if (options.locale === 'en') locale.setLocale('en')

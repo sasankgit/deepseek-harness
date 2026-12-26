@@ -346,6 +346,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   PluginRegistries: 'boot.md',
   InspectOptions: 'boot.md',
   BrowserUseProviderName: 'browser-use.md',
+  BrowserUseRefreshValue: 'browser-use.md',
+  BrowserUseStatus: 'browser-use.md',
   ComputerUseProviderName: 'computer-use.md',
   CuaApplicationId: 'computer-use.md',
   CuaApplicationGrant: 'computer-use.md',

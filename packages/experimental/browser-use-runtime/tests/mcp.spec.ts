@@ -26,7 +26,7 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { bindScopeParent } from '@deepseek-ai/dsh-scope'
-import { BrowserMcpConfig, mountSessionMcp, validateBrowserMcpConfig } from '../src/mcp.ts'
+import { BrowserMcpConfig, mountSessionMcp, mountSharedMcp, validateBrowserMcpConfig, type MountSessionMcpHandle } from '../src/mcp.ts'
 
 const fixture = fileURLToPath(new URL('./mcp-fixture.mjs', import.meta.url))
 const roots: string[] = []
@@ -80,17 +80,20 @@ class PresentationRuntime extends PtcRuntime {
   run(): Promise<never> { return Promise.reject(new Error('Unexpected PTC execution in a presentation test')) }
 }
 
-async function load(exclusive = false, mode?: string, toolCallTimeoutMs?: number, toolOrder?: string[]) {
+async function load(ownership: boolean | 'shared' = false, mode?: string, toolCallTimeoutMs?: number, toolOrder?: string[]) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-browser-mcp-'))
   roots.push(root)
   const model = new FixtureModel()
+  let handle: MountSessionMcpHandle | undefined
   const modules = new Map<string, unknown>([
     ['browserUse', BrowserUse], ['prompt', SystemPrompt], ['tools', Tools], ['toolExecutor', NativeToolExecutor], ['llm', Llm],
     ['sessions', Sessions], ['agents', Agents], ['loop', AgentLoop], ['projections', Projections],
     ['fs', LocalFileSystem], ['workingDirectory', WorkingDirectory],
     ['model', { inject: ['llm'], apply(ctx: Context) { ctx.effect(() => ctx.llm.registerAdapter(['fixture'], model)) } }],
     ['browser', { inject: ['browserUse', 'agents', 'tools', 'systemPrompt', 'workingDirectory'], apply(ctx: Context) {
-      mountSessionMcp(ctx, { name: 'browser-fixture', exclusive, command: process.execPath, args: [fixture, root, ...mode === undefined ? [] : [mode]], ...toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs, env: {} } })
+      const options = { name: 'browser-fixture', command: process.execPath, args: [fixture, root, ...mode === undefined ? [] : [mode]], ...toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs, env: {} } }
+      if (ownership === 'shared') return mountSharedMcp(ctx, options)
+      handle = mountSessionMcp(ctx, { ...options, exclusive: ownership })
     } }],
   ])
   const configPath = join(root, 'cordis.yml')
@@ -110,7 +113,7 @@ async function load(exclusive = false, mode?: string, toolCallTimeoutMs?: number
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
   await ctx.loader.await()
   const browser = [...ctx.loader.entries()].find(entry => entry.options.id === 'browser')!.fiber!
-  return { ctx, root, model, browser }
+  return { ctx, root, model, browser, handle }
 }
 
 async function warm(ctx: Context, agent: Agent, signal = new AbortController().signal) {
@@ -183,6 +186,42 @@ it('waits for SystemPrompt and ToolRuntime before reserving the provider', async
 })
 
 describe('Session MCP Loader composition', () => {
+  it('shares the browser catalog and connection across existing and new Sessions, including after refresh', async () => {
+    const { ctx, root, browser } = await load('shared')
+    const first = await ctx.agents.create({ sessionId: SessionId('first') })
+    expect((await execute(ctx, first.agent)).content).toEqual([{ type: 'text', text: 'Visit 1: direct' }])
+
+    const second = await ctx.agents.create({ sessionId: SessionId('second') })
+    expect((await warm(ctx, second.agent)).tools.map(tool => tool.name)).toContain(TOOL)
+    expect((await execute(ctx, second.agent)).content).toEqual([{ type: 'text', text: 'Visit 2: direct' }])
+    await first.dispose()
+    expect((await execute(ctx, second.agent)).content).toEqual([{ type: 'text', text: 'Visit 3: direct' }])
+    expect((await events(root)).filter(event => event.event === 'initialize')).toHaveLength(1)
+
+    await Promise.all([ctx.browserUse.refresh(), ctx.browserUse.refresh()])
+    const third = await ctx.agents.create({ sessionId: SessionId('third') })
+    expect(ctx.tools.schemas(third.agent).map(tool => tool.name)).toContain(TOOL)
+    expect((await execute(ctx, third.agent)).content).toEqual([{ type: 'text', text: 'Visit 1: direct' }])
+    expect((await execute(ctx, second.agent)).content).toEqual([{ type: 'text', text: 'Visit 2: direct' }])
+    expect((await events(root)).filter(event => event.event === 'initialize')).toHaveLength(2)
+
+    await browser.dispose()
+    expect(ctx.tools.schemas(third.agent).map(tool => tool.name)).not.toContain(TOOL)
+    expect(ctx.browserUse.status()).toEqual({ running: false })
+    await expect(ctx.browserUse.refresh()).rejects.toMatchObject({ code: 'browser-use/unavailable' })
+  })
+
+  it('can retry a failed shared connection without recreating the chat', async () => {
+    const { ctx, root } = await load('shared', 'fail-until-release')
+    const chat = await ctx.agents.create({ sessionId: SessionId('chat') })
+    expect(ctx.tools.schemas(chat.agent).map(tool => tool.name)).not.toContain(TOOL)
+    await expect(ctx.browserUse.refresh()).rejects.toThrow('initial connection or tool synchronization failed')
+
+    await writeFile(join(root, 'release'), '')
+    await expect(ctx.browserUse.refresh()).resolves.toEqual({ interrupted: false })
+    expect((await execute(ctx, chat.agent)).content).toEqual([{ type: 'text', text: 'Visit 1: direct' }])
+  })
+
   it('discovers schemas before the first model request and retains distinct state across turns', async () => {
     const { ctx, root, model, browser } = await load(false, undefined, 5000, [TOOL, '<unlisted-tools>'])
     const first = await ctx.agents.create({ sessionId: SessionId('first'), meta: { cwd: root }, agentOptions: { provider: 'fixture', model: 'fixture' } })
@@ -229,37 +268,52 @@ describe('Session MCP Loader composition', () => {
       setup: (_inner, agent) => { bindScopeParent(agent, first.agent) },
     })
     await warm(ctx, first.agent)
-    expect(ctx.tools.schemas(child.agent).some(tool => tool.name === TOOL)).toBe(false)
+    // Every chat mounts its own browser tools; none owns the attached browser
+    // before its first browser operation.
+    for (const { agent } of [first, second, child]) {
+      expect(ctx.tools.schemas(agent).some(tool => tool.name === TOOL)).toBe(true)
+    }
+    // first's first browser tool call records the exclusive owner; the other chats
+    // keep every tool, and their browser calls name that owner instead of acquiring.
+    expect((await execute(ctx, first.agent)).content).toEqual([{ type: 'text', text: 'Visit 1: direct' }])
     for (const { agent } of [second, child]) {
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Answer without using the browser.' }], source: { kind: 'user' } }))
     }
     await Promise.all([second.agent.whenIdle(), child.agent.whenIdle()])
-    expect(model.requests).toHaveLength(2)
-    expect(model.requests.map(request => request.tools?.map(tool => tool.name))).toEqual([['unrelated'], ['unrelated']])
+    // Each chat's turn spans two model requests: the fixture model's browser tool
+    // call is refused with the reservation error, and the follow-up request answers.
+    expect(model.requests).toHaveLength(4)
+    for (const request of model.requests) {
+      expect(request.tools?.map(tool => tool.name)).toContain(TOOL)
+      expect(request.tools?.map(tool => tool.name)).toContain('unrelated')
+    }
     for (const { agent } of [second, child]) {
-      expect(ctx.tools.schemas(agent).map(tool => tool.name)).toEqual(['unrelated'])
-      expect((await execute(ctx, agent)).isError).toBe(true)
+      expect(ctx.tools.schemas(agent).map(tool => tool.name)).toContain('unrelated')
+      const denied = await execute(ctx, agent)
+      expect(denied.isError).toBe(true)
+      expect(denied.error?.message).toBe('browser-fixture: attached browser is already reserved by Session first')
       expect((await execute(ctx, agent, 'unrelated')).isError).toBe(false)
-      expect((await warm(ctx, agent)).tools.map(tool => tool.name)).toEqual(['unrelated'])
+      expect((await warm(ctx, agent)).tools.map(tool => tool.name)).toContain('unrelated')
     }
     first.agent.ctx.tools.register({
       name: 'mcp__browser-fixture__late', description: 'A newly discovered browser operation.', parameters: { type: 'object' },
       output: { schema: { type: 'boolean' }, render: () => [{ type: 'text', text: 'Late browser result.' }] },
       execute: async () => true,
     })
-    expect(ctx.tools.schemas(child.agent).filter(tool => tool.name.startsWith('mcp__browser-fixture__'))).toEqual([])
-    expect((await warm(ctx, child.agent)).tools.map(tool => tool.name)).toEqual(['unrelated'])
-    expect((await execute(ctx, child.agent, 'mcp__browser-fixture__late')).isError).toBe(true)
-    expect((await events(root)).filter(event => event.event === 'initialize')).toHaveLength(1)
-    expect((await events(root)).filter(event => event.event === 'call')).toEqual([])
-    expect((await execute(ctx, first.agent)).isError).toBe(false)
+    expect(ctx.tools.schemas(child.agent).map(tool => tool.name)).toContain('mcp__browser-fixture__late')
+    const lateDenied = await execute(ctx, child.agent, 'mcp__browser-fixture__late')
+    expect(lateDenied.isError).toBe(true)
+    expect(lateDenied.error?.message).toBe('browser-fixture: attached browser is already reserved by Session first')
+    expect((await events(root)).filter(event => event.event === 'initialize')).toHaveLength(3)
+    expect((await events(root)).filter(event => event.event === 'call')).toHaveLength(1)
+    // Disposing the owner admits the waiting chat's first browser tool call.
     await first.dispose()
-    expect((await warm(ctx, child.agent)).tools.some(tool => tool.name === TOOL)).toBe(false)
-    expect((await execute(ctx, child.agent)).isError).toBe(true)
-    expect((await warm(ctx, second.agent)).tools.map(tool => tool.name)).toEqual(['unrelated'])
+    expect((await execute(ctx, second.agent)).content).toEqual([{ type: 'text', text: 'Visit 1: direct' }])
     const successor = await ctx.agents.create({ sessionId: SessionId('successor') })
     expect((await warm(ctx, successor.agent)).tools.some(tool => tool.name === TOOL)).toBe(true)
-    expect((await execute(ctx, successor.agent)).isError).toBe(false)
+    const successorDenied = await execute(ctx, successor.agent)
+    expect(successorDenied.isError).toBe(true)
+    expect(successorDenied.error?.message).toBe('browser-fixture: attached browser is already reserved by Session second')
     await successor.dispose()
     await second.dispose()
     const resumed = await ctx.agents.create({ sessionId: SessionId('second') })
@@ -267,20 +321,21 @@ describe('Session MCP Loader composition', () => {
     expect((await execute(ctx, resumed.agent)).isError).toBe(false)
   })
 
-  it('allows another Session to answer while attached-browser discovery is pending', async () => {
+  it('holds each chat creation until its own attached-browser discovery settles', async () => {
     const { ctx, root, model, browser } = await load(true, 'hold')
     const first = observeActivation(ctx.agents.create({ sessionId: SessionId('first') }))
     await expect.poll(async () => (await events(root)).some(event => event.event === 'probe')).toBe(true)
-    const second = await ctx.agents.create({ sessionId: SessionId('second'), agentOptions: { provider: 'fixture', model: 'fixture' } })
-    second.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Answer without using the browser.' }], source: { kind: 'user' } }))
-    await second.agent.whenIdle()
-    expect(model.requests).toHaveLength(1)
-    expect(model.requests[0]?.tools ?? []).toEqual([])
-    expect((await events(root)).filter(event => event.event === 'start')).toHaveLength(1)
+    const second = observeActivation(ctx.agents.create({ sessionId: SessionId('second'), agentOptions: { provider: 'fixture', model: 'fixture' } }))
+    await expect.poll(async () => (await events(root)).filter(event => event.event === 'probe')).toHaveLength(2)
+    expect(model.requests).toEqual([])
+    expect((await events(root)).filter(event => event.event === 'start')).toHaveLength(2)
     await browser.dispose()
     await expect(first).rejects.toThrow()
+    await expect(second).rejects.toThrow()
     expect(ctx.agents.get(SessionId('first'))).toBeUndefined()
+    expect(ctx.agents.get(SessionId('second'))).toBeUndefined()
     expect(ctx.sessions.get(SessionId('first'))).toBeUndefined()
+    expect(ctx.sessions.get(SessionId('second'))).toBeUndefined()
   })
 
   it('rolls back failed discovery and stops a child when unload interrupts discovery', async () => {
@@ -361,31 +416,30 @@ describe('Session MCP Loader composition', () => {
       setup: (_inner, agent) => { bindScopeParent(agent, parent.agent) },
     })
     expect(renderPrompt(await warm(ctx, parent.agent))).toContain('BROWSER_FIXTURE_INSTRUCTION')
-    const blocked = await warm(ctx, child.agent)
-    expect(blocked.tools.some(tool => tool.name === TOOL)).toBe(false)
-    expect(renderPrompt(blocked)).not.toContain('BROWSER_FIXTURE_INSTRUCTION')
-    expect(renderPrompt(blocked)).toContain('browser-fixture')
+    expect(renderPrompt(await warm(ctx, child.agent))).toContain('BROWSER_FIXTURE_INSTRUCTION')
+    // The parent's first browser resource call records the exclusive owner; the
+    // child's browser resources then name that owner instead of acquiring.
+    expect(browserState(await resource(ctx, parent.agent)).counter).toBe(0)
     for (const name of ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']) {
       const denied = await resource(ctx, child.agent, name)
       expect(denied.isError).toBe(true)
-      expect(denied.error?.message).toBe('browser-fixture: Session resource-child did not acquire a browser connection. Connected browser owner Session: resource-parent.')
+      expect(denied.error?.message).toBe('browser-fixture: attached browser is already reserved by Session resource-parent')
     }
     const unowned = await resource(ctx, undefined)
     expect(unowned.isError).toBe(true)
-    expect(unowned.error?.message).toBe('browser-fixture: browser operation was invoked without a live Session. Run it from the Session that owns the browser. Connected browser owner Session: resource-parent.')
-    expect((await events(root)).filter(event => event.event === 'resource')).toEqual([])
+    expect(unowned.error?.message).toBe('browser-fixture: browser operation was invoked without a live Session. Run it from the Session that owns the browser. Connected browser Sessions: resource-parent, resource-child.')
+    // Only the parent's claim read reached the server; every refused child read
+    // stopped at the reservation.
+    expect((await events(root)).filter(event => event.event === 'resource')).toHaveLength(1)
     expect((await resource(ctx, child.agent, 'read_mcp_resource', 'docs')).value)
       .toEqual({ contents: [{ uri: 'docs://memo', text: 'Independent document.' }] })
     for (const args of [null, 'invalid arguments']) {
       expect((await executeToolFixture(ctx, { agent: child.agent, name: 'read_mcp_resource', arguments: args, callId: ToolCallId('invalid-resource'), signal: new AbortController().signal })).isError).toBe(true)
     }
-    expect(browserState(await resource(ctx, parent.agent)).counter).toBe(0)
     await parent.dispose()
-    expect(renderPrompt(await warm(ctx, child.agent))).not.toContain('BROWSER_FIXTURE_INSTRUCTION')
-    expect((await resource(ctx, child.agent)).isError).toBe(true)
-    const successor = await ctx.agents.create({ sessionId: SessionId('resource-successor') })
-    expect(renderPrompt(await warm(ctx, successor.agent))).toContain('BROWSER_FIXTURE_INSTRUCTION')
-    expect(browserState(await resource(ctx, successor.agent)).counter).toBe(0)
+    expect(renderPrompt(await warm(ctx, child.agent))).toContain('BROWSER_FIXTURE_INSTRUCTION')
+    expect(browserState(await resource(ctx, child.agent)).counter).toBe(0)
+    expect((await events(root)).filter(event => event.event === 'resource')).toHaveLength(2)
   })
 
   it('uses the child connection for resources and serializes them with browser tools exactly once', async () => {
@@ -406,7 +460,7 @@ describe('Session MCP Loader composition', () => {
     })
     const crossSession = await execute(ctx, child.agent, 'mcp__browser-fixture__parent_only')
     expect(crossSession.isError).toBe(true)
-    expect(crossSession.error?.message).toBe('browser-fixture: browser tool for Session parent was invoked by Session child. Connected browser owner Sessions: parent, child.')
+    expect(crossSession.error?.message).toBe('browser-fixture: browser tool for Session parent was invoked by Session child. Connected browser Sessions: parent, child.')
     expect(parentOnly).not.toHaveBeenCalled()
     const parentState = browserState(await resource(ctx, parent.agent))
     const childState = browserState(await resource(ctx, child.agent))
@@ -634,12 +688,81 @@ describe('Session MCP Loader composition', () => {
     expect((await warm(ctx, existing.agent)).tools).toEqual([])
     const unrecorded = await execute(ctx, existing.agent)
     expect(unrecorded.isError).toBe(true)
-    expect(unrecorded.error?.message).toBe('browser-fixture: Session existing has no active browser connection. No connected Session owner is currently recorded.')
+    expect(unrecorded.error?.message).toBe('browser-fixture: Session existing has no active browser connection. No connected browser Session is currently recorded.')
     const future = await ctx.agents.create({ sessionId: SessionId('future') })
     expect((await warm(ctx, future.agent)).tools.some(tool => tool.name === TOOL)).toBe(true)
     const withoutConnection = await execute(ctx, existing.agent)
     expect(withoutConnection.isError).toBe(true)
-    expect(withoutConnection.error?.message).toBe('browser-fixture: Session existing has no active browser connection. Connected browser owner Session: future.')
+    expect(withoutConnection.error?.message).toBe('browser-fixture: Session existing has no active browser connection. Connected browser Session: future.')
     expect((await execute(ctx, future.agent)).isError).toBe(false)
+  })
+
+  it('refresh closes and re-establishes browser tools for open and new chats without a provider reload', async () => {
+    const { ctx, handle } = await load(false)
+    expect(handle).toBeDefined()
+    const first = await ctx.agents.create({ sessionId: SessionId('first') })
+    expect((await warm(ctx, first.agent)).tools.some(tool => tool.name === TOOL)).toBe(true)
+    expect((await execute(ctx, first.agent)).isError).toBe(false)
+
+    // Refresh releases every live connection and re-establishes fresh ownership for
+    // the still-open chat plus a brand-new chat.
+    const result = await handle!.refresh()
+    const second = await ctx.agents.create({ sessionId: SessionId('second') })
+    expect((await warm(ctx, first.agent)).tools.some(tool => tool.name === TOOL)).toBe(true)
+    expect((await warm(ctx, second.agent)).tools.some(tool => tool.name === TOOL)).toBe(true)
+    expect((await execute(ctx, second.agent)).isError).toBe(false)
+    expect((await execute(ctx, first.agent)).isError).toBe(false)
+    expect(result.interrupted).toBe(false)
+  })
+
+  it('reassigns exclusive ownership across a refresh and a chat disposal', async () => {
+    const { ctx, handle } = await load(true)
+    const a = await ctx.agents.create({ sessionId: SessionId('owner-a') })
+    const b = await ctx.agents.create({ sessionId: SessionId('owner-b') })
+    // A's first browser tool call claims the attachment; B's call names the owner.
+    expect((await execute(ctx, a.agent)).isError).toBe(false)
+    const denied = await execute(ctx, b.agent)
+    expect(denied.isError).toBe(true)
+    expect(denied.error?.message).toBe('browser-fixture: attached browser is already reserved by Session owner-a')
+    // The refresh releases the claim and remounts both chats' browser tools;
+    // neither chat owns the browser until its next first call.
+    expect((await handle!.refresh()).interrupted).toBe(false)
+    expect((await warm(ctx, a.agent)).tools.some(tool => tool.name === TOOL)).toBe(true)
+    expect((await warm(ctx, b.agent)).tools.some(tool => tool.name === TOOL)).toBe(true)
+    // B's first call after the refresh claims the attachment.
+    expect((await execute(ctx, b.agent)).isError).toBe(false)
+    const deniedA = await execute(ctx, a.agent)
+    expect(deniedA.isError).toBe(true)
+    expect(deniedA.error?.message).toBe('browser-fixture: attached browser is already reserved by Session owner-b')
+    // Disposing B releases it; A claims again on its next call.
+    await b.dispose()
+    expect((await execute(ctx, a.agent)).isError).toBe(false)
+  })
+
+  it('reports a running browser action as busy and idle again once it settles', async () => {
+    const { ctx } = await load(false)
+    const { agent } = await ctx.agents.create({ sessionId: SessionId('status') })
+    await warm(ctx, agent)
+    expect(ctx.browserUse.status()).toEqual({ running: false })
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const stop = ctx.on('tools/execute', async (exec, next) => {
+      if (exec.agent === agent && exec.name === TOOL) {
+        entered.resolve(undefined)
+        await release.promise
+      }
+      return next()
+    })
+    try {
+      const visiting = execute(ctx, agent)
+      await entered.promise
+      expect(ctx.browserUse.status()).toEqual({ running: true })
+      release.resolve(undefined)
+      expect((await visiting).isError).toBe(false)
+      expect(ctx.browserUse.status()).toEqual({ running: false })
+    } finally {
+      release.resolve(undefined)
+      stop()
+    }
   })
 })

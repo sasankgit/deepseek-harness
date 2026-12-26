@@ -38,6 +38,9 @@ type AttentionSnapshot = Parameters<Parameters<SidebarRootComponentProps['useSes
 const noAttention: AttentionSnapshot = new Map()
 const useSessionStatus: SidebarRootComponentProps['useSessionStatus'] = selector => selector(noAttention)
 
+// The Refresh-tools backend is inert in shell tests; the dedicated specs below stub it.
+const idleBrowserTools = { browserToolsRunning: async () => false, refreshBrowserTools: async () => {} }
+
 function makeHeaderProps(): HeaderLeadingControlsProps {
   return {
     useContextMenu: contextMenuHook(),
@@ -47,6 +50,7 @@ function makeHeaderProps(): HeaderLeadingControlsProps {
     useEntryPins: selector => selector([]), useEntryActions: selector => selector(false),
     selectPanel: vi.fn(), setPinned: vi.fn(), toggleSidebar: vi.fn(),
     startSession: vi.fn(), trackEntryClick: vi.fn(), t,
+    ...idleBrowserTools,
   }
 }
 
@@ -77,6 +81,7 @@ function mountShell({ collapsed = false, width = 300, drawer = false, shortcuts 
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
       startSession={startSession} toggleSidebar={toggleSidebar} trackEntryClick={trackEntryClick} t={t}
+      {...idleBrowserTools}
       renderSlot={((
         key: string,
         owner: SidebarFooterActionOwnerProps | SidebarSectionOwnerProps | SidebarSettingsOwnerProps,
@@ -137,6 +142,7 @@ describe('SidebarRoot shell', () => {
     cleanup()
     document.documentElement.dataset.platform = 'darwin'
     render(<HeaderLeadingControls toggleSidebar={vi.fn()} startSession={vi.fn()} selectPanel={vi.fn()} trackEntryClick={vi.fn()} t={t}
+      {...idleBrowserTools}
       usePanelInfo={neverHook} useSessions={neverHook} useSessionStatus={neverHook}
       useSessionRetainInfo={neverHook} useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
@@ -190,6 +196,7 @@ describe('SidebarRoot shell', () => {
       {...allowAllAccess}
       useRemoteAccess={useRemoteAccess}
       startSession={startSession} toggleSidebar={toggleSidebar} trackEntryClick={vi.fn()} t={t}
+      {...idleBrowserTools}
       renderSlot={((key: string) => {
         if (key === 'sidebar.brand.mark') return <span data-testid="brand-mark">M</span>
         if (key === 'sidebar.brand.name') return <span data-testid="brand-name">Brand</span>
@@ -221,6 +228,7 @@ describe('SidebarRoot shell', () => {
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
+      {...idleBrowserTools}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -245,6 +253,7 @@ describe('SidebarRoot shell', () => {
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
+      {...idleBrowserTools}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -273,6 +282,7 @@ describe('SidebarRoot shell', () => {
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
       startSession={startSession} toggleSidebar={vi.fn()} trackEntryClick={trackEntryClick} t={t}
+      {...idleBrowserTools}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -324,6 +334,7 @@ describe('SidebarRoot shell', () => {
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
+      {...idleBrowserTools}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -388,6 +399,7 @@ describe('SidebarRoot shell', () => {
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
+      {...idleBrowserTools}
       renderSlot={((key: string) => key === 'sidebar.toggle.badge'
         ? <Tooltip label="Update — V1.2.3"><span data-testid="badge" /></Tooltip>
         : null) as SidebarRootComponentProps['renderSlot']}
@@ -698,4 +710,82 @@ it.each([false, true])('moves hidden sidebar focus only to an available opener (
   const expected = hasOpener ? screen.getByRole('button', { name: 'Open navigation' }) : previous
   expect(document.activeElement).toBe(expected)
   if (hasOpener) expect(expected.hasAttribute('data-dsh-automatic-focus')).toBe(true)
+})
+
+describe('Refresh tools control', () => {
+  const refreshButton = (): HTMLButtonElement => screen.getByRole('button', { name: 'Refresh tools' })
+
+  function mountWithBackend(running: () => Promise<boolean>, refresh: () => Promise<void>): void {
+    render(<SidebarRoot
+      collapsed={false} width={300} drawer={false}
+      useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
+      usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector([])} useEntryPins={selector => selector([])}
+      useEntryActions={selector => selector(false)} setPinned={vi.fn()}
+      useShortcuts={selector => selector([])}
+      useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
+      {...allowAllAccess}
+      startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
+      browserToolsRunning={running} refreshBrowserTools={refresh}
+      renderSlot={((key: string) => key === 'sidebar.brand.mark' ? <span>M</span> : null) as SidebarRootComponentProps['renderSlot']}
+    />)
+  }
+
+  it('refreshes without confirmation while no browser action is running', async () => {
+    const running = vi.fn(async () => false)
+    const refresh = vi.fn(async () => {})
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    mountWithBackend(running, refresh)
+    await act(async () => { fireEvent.click(refreshButton()) })
+    expect(running).toHaveBeenCalledOnce()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).toBeNull()
+    confirm.mockRestore()
+  })
+
+  it('asks before interrupting a running browser action and skips the refresh on decline', async () => {
+    const running = vi.fn(async () => true)
+    const refresh = vi.fn(async () => {})
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    mountWithBackend(running, refresh)
+    await act(async () => { fireEvent.click(refreshButton()) })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('A browser action is running. Refresh tool connections anyway?')
+    expect(refresh).not.toHaveBeenCalled()
+    confirm.mockRestore()
+  })
+
+  it('refreshes after the human accepts interrupting a running browser action', async () => {
+    const running = vi.fn(async () => true)
+    const refresh = vi.fn(async () => {})
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mountWithBackend(running, refresh)
+    await act(async () => { fireEvent.click(refreshButton()) })
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).toBeNull()
+    confirm.mockRestore()
+  })
+
+  it('disables the button while the refresh is pending and raises the failure toast', async () => {
+    const running = vi.fn(async () => false)
+    let release = (): void => {}
+    const refresh = vi.fn(async () => {
+      await new Promise<void>((resolve) => { release = resolve })
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    mountWithBackend(running, refresh)
+    await act(async () => { fireEvent.click(refreshButton()) })
+    expect(refreshButton().disabled).toBe(true)
+    await act(async () => { release() })
+    expect(refreshButton().disabled).toBe(false)
+    release = (): void => {}
+    await act(async () => {
+      refresh.mockImplementationOnce(async () => { throw new Error('carrier stopped') })
+      fireEvent.click(refreshButton())
+    })
+    await act(async () => { release() })
+    expect(screen.getAllByRole('alert').map(toast => toast.textContent))
+      .toEqual(['Tool connections could not be refreshed: carrier stopped'])
+    expect(refreshButton().disabled).toBe(false)
+    confirm.mockRestore()
+  })
 })

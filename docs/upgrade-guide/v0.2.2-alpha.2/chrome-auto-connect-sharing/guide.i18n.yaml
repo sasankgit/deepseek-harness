@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-alpha.2/chrome-auto-connect-sharing/guide.md
+/:
+  en: babc99f1e10c714c
+  zh: 1b54681bb8cfe4d9
+/chrome-auto-connect-shares-the-browser-across-chats:
+  en: 55a20e85b0926093
+  zh: c62dce8257dcd229
+/chrome-auto-connect-shares-the-browser-across-chats/change:
+  en: fd4649776a7435d0
+  zh: ccaf063eae5e3135
+/chrome-auto-connect-shares-the-browser-across-chats/migration:
+  en: 62702e96873aa4e1
+  zh: d508a38642e64203

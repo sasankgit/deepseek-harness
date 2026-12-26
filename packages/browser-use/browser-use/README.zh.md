@@ -35,6 +35,8 @@ kind: "package-reference"
 
 提供方 在释放注册前停止接收工具调用、关闭资源并等待自己拥有的工作结束。`ctx.browserUse.providerName` 在释放之前持续报告已注册名称。
 
+支持刷新的提供方为**刷新工具**提供活动状态查询和重新连接操作。刷新作用于提供方的连接，由提供方决定哪些对话共享连接。
+
 -----
 
 <a id="understand-the-implementation"></a>

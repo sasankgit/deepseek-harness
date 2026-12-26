@@ -86,9 +86,88 @@ export interface SessionMcpOptions {
   toolCallTimeoutMs?: number
 }
 
+const resourceTools = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
+
+function targetsServer(server: string, name: string, args: unknown): boolean {
+  return name.startsWith(`mcp__${server}__`) || (resourceTools.has(name)
+    && typeof args === 'object' && args !== null && 'server' in args && args.server === server)
+}
+
+/**
+ * Publish one MCP client's tools in the provider context for all its Sessions.
+ * Refresh replaces the client, while Session creation and disposal leave it alone.
+ * @param ctx - provider context supplying browser use and tools.
+ * @param options - shared server identity and executable configuration.
+ * @returns readiness of the initial discovery attempt. After a failure, refresh can retry startup.
+ */
+export async function mountSharedMcp(ctx: Context, options: Omit<SessionMcpOptions, 'exclusive'>): Promise<void> {
+  const config = McpClient.Config({
+    transport: 'stdio',
+    serverName: options.name,
+    command: options.command,
+    args: options.args,
+    cwd: process.cwd(),
+    ...options.env === undefined ? {} : { env: options.env },
+    ...options.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: options.toolCallTimeoutMs },
+    failOnStartupError: true,
+  })
+  const start = () => ctx.plugin(McpClient, config)
+  let client: ReturnType<typeof start> | undefined
+  let refreshing: Promise<{ interrupted: boolean }> | undefined
+  let stopping = false
+  let activeCalls = 0
+
+  ctx.effect(function* () {
+    yield ctx.browserUse.register(BrowserUseProviderName(options.name))
+    yield async () => {
+      stopping = true
+      await client?.dispose()
+    }
+    client = start()
+    ctx.browserUse.setActivity(() => activeCalls > 0)
+    ctx.browserUse.setRefresh(() => refreshing ??= Promise.resolve().then(async () => {
+      const interrupted = activeCalls > 0
+      await client?.dispose()
+      if (stopping) throw new Error(`${options.name}: browser provider is unloading`)
+      client = start()
+      await client
+      return { interrupted }
+    }).finally(() => { refreshing = undefined }))
+  }, `${options.name}.shared`)
+
+  ctx.on('tools/execute', async (exec, next) => {
+    if (!targetsServer(options.name, exec.name, exec.arguments)) return next()
+    if (refreshing !== undefined || stopping) throw new Error(`${options.name}: browser connection is restarting or unloading`)
+    activeCalls++
+    try {
+      return await next()
+    } finally {
+      activeCalls--
+    }
+  })
+  try {
+    await client
+  } catch (error) {
+    ctx.logger.warn(`${options.name}: browser tools could not start. Use Refresh tools to retry.`, error)
+  }
+}
+
 interface ClientState {
   status: 'ready' | 'blocked'
   mask?: Scope
+}
+
+/** Handle a mounted browser MCP provider exposes to callers (the Host refresh path). */
+export interface MountSessionMcpHandle {
+  /**
+   * Release every live Session's browser connection, close those MCP clients, and
+   * re-establish fresh clients for every currently live Agent plus future ones, so
+   * browser tools stay listed without a process restart or browser tab close.
+   * @param signal - cancels the re-establishment; already performed closes stay closed.
+   * @returns whether any browser operation was mid-flight and was interrupted.
+   * @throws when closing or re-establishment fails, leaving the provider still enabled.
+   */
+  refresh(signal?: AbortSignal): Promise<{ interrupted: boolean }>
 }
 
 /**
@@ -97,25 +176,28 @@ interface ClientState {
  * Calls are serialized per Session; unload closes every server before releasing registration.
  * @param ctx - provider context supplying browser use, Agents, tools, prompt assembly, and working directories.
  * @param options - provider identity, attachment exclusivity, and executable configuration.
+ * @returns a host handle whose refresh releases and re-establishes every live Session's browser tools.
  * @throws when the working-directory provider is absent, before browser resources are registered.
  */
-export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void {
+export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): MountSessionMcpHandle {
   const workingDirectory = ctx.get('workingDirectory')
   if (workingDirectory === undefined) throw new Error(`${options.name}: browser MCP requires a working-directory provider`)
   let resources!: SessionResources<Scope>
   const clients = new Map<Agent, ClientState>()
   const toolPrefix = `mcp__${options.name}__`
-  const resourceTools = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
   const ownerSessions = (): string[] => [...clients]
     .filter(([, state]) => state.status === 'ready')
     .map(([agent]) => String(agent.id))
   const ownerDetail = (): string => {
     const owners = ownerSessions()
-    return owners.length === 0 ? ' No connected Session owner is currently recorded.'
-      : ` Connected browser owner Session${owners.length === 1 ? '' : 's'}: ${owners.join(', ')}.`
+    return owners.length === 0 ? ' No connected browser Session is currently recorded.'
+      : ` Connected browser Session${owners.length === 1 ? '' : 's'}: ${owners.join(', ')}.`
   }
   let stopping = false
   let refreshingMasks = false
+  // Live in-flight browser operations, so a host refresh can report an interruption
+  // before forcing one.
+  const inFlight = new Set<Agent>()
 
   const refreshBlockedMasks = (): void => {
     if (stopping || refreshingMasks) return
@@ -202,10 +284,7 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
   }, { prepend: true })
   ctx.on('tools/change', refreshBlockedMasks)
   ctx.on('tools/execute', async (exec, next) => {
-    const ownResource = resourceTools.has(exec.name)
-      && typeof exec.arguments === 'object' && exec.arguments !== null
-      && (exec.arguments as { server?: unknown }).server === options.name
-    if (!exec.name.startsWith(toolPrefix) && !ownResource) return next()
+    if (!targetsServer(options.name, exec.name, exec.arguments)) return next()
     const agent = exec.agent
     if (agent === undefined) throw new Error(`${options.name}: browser operation was invoked without a live Session. Run it from the Session that owns the browser.${ownerDetail()}`)
     const client = clients.get(agent)
@@ -215,19 +294,55 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
         : `Session ${agent.id} has no active browser connection.`
       throw new Error(`${options.name}: ${reason}${ownerDetail()}`)
     }
-    return resources.run(agent, exec.signal, async (_scope, combined) => {
-      const original = exec.signal
-      exec.signal = combined
-      try {
-        return await next()
-      } finally {
-        exec.signal = original
-      }
-    })
+    inFlight.add(agent)
+    try {
+      return await resources.run(agent, exec.signal, async (_scope, combined) => {
+        const original = exec.signal
+        exec.signal = combined
+        try {
+          return await next()
+        } finally {
+          exec.signal = original
+        }
+      })
+    } finally {
+      // A refused exclusive claim throws synchronously; the action never ran.
+      inFlight.delete(agent)
+    }
   })
   ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {
     const assembly = await next()
     if (agent === undefined || clients.get(agent)?.status === 'ready') return assembly
     return { ...assembly, sections: assembly.sections.filter(section => section.name !== `mcp:${options.name}`) }
   })
+
+  const handle: MountSessionMcpHandle = {
+    async refresh(signal) {
+      const interrupted = inFlight.size > 0
+      // Closing every Session's browser client releases the exclusive attachment and
+      // tears down each MCP connection; the browser tabs themselves stay open (external).
+      await resources.dispose()
+      // A failed close retains its entries and rejects disposal; do not re-arm in that
+      // case so the provider stays enabled and the error surfaces to the caller.
+      clients.clear()
+      resources.reset()
+      signal?.throwIfAborted()
+      if (stopping) return { interrupted }
+      // Re-mount every currently live Agent's browser client so open chats keep
+      // (and new chats get) browser tools without a process restart. No Session
+      // owns the browser again until its first browser tool call.
+      const agents = ctx.agents.list()
+      for (const agent of agents) {
+        signal?.throwIfAborted()
+        const state: ClientState = { status: resources.available(agent) ? 'ready' : 'blocked' }
+        if (state.status === 'ready') await resources.get(agent, signal)
+        clients.set(agent, state)
+      }
+      refreshBlockedMasks()
+      return { interrupted }
+    },
+  }
+  ctx.browserUse.setRefresh(() => handle.refresh())
+  ctx.browserUse.setActivity(() => inFlight.size > 0)
+  return handle
 }

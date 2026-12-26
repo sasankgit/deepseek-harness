@@ -1,5 +1,5 @@
 ---
-description: "通过 Chrome DevTools MCP 操作 Chromium，为每个活动 Session 保持独立浏览器状态。"
+description: "通过 Chrome DevTools MCP 检查和操作 Chromium。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-通过 Chrome DevTools MCP 的上游工具检查网页并操作 Chromium。提供方在 Session 创建或恢复完成前初始化其 MCP 连接，并跨轮次保留连接。可以启动独立浏览器，也可以让一个 Session 接入已有浏览器，使用其现有标签页和登录状态。本包以实验状态发布，仅在显式挂载后启用。
+通过 Chrome DevTools MCP 检查和操作 Chromium。可以为每个 Session 启动隔离浏览器，让一个 Session 连接调试端点，或通过自动连接共享正在运行的 Chrome。本实验包在显式挂载后启用。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-在创建或恢复 Session 前，将以下条目挂载到已提供 Agent、工具、系统提示词和工作目录服务的 profile 组合中。加载或重新加载此提供方不会接管已经活动的 Session。浏览器安装遵循上游运行时；使用 `executablePath` 选择已有 Chromium 安装。
+将以下条目挂载到提供 Agent、工具、系统提示词和工作目录服务的 profile 组合中。启动和端点附加模式在创建或恢复 Session 时初始化。使用 `executablePath` 选择要启动的现有 Chromium 安装。
 
 ```yaml
 - name: '@deepseek-ai/dsh-browser-use'
@@ -47,7 +47,7 @@ kind: "package-reference"
     channel: stable
 ```
 
-Chrome 会询问是否允许每次连接。批准后，该 Session 可控制浏览器，直到连接断开；同一时间只能有一个活动 Session 占用连接。选择与运行中 Chrome 安装相符的通道。
+提供方首次操作浏览器时，Chrome 会请求权限。Profile 内的所有对话共享同一个 Chrome 连接、打开的标签页、当前选中的页面和登录状态。请选择与运行中的 Chrome 匹配的通道。**刷新工具**会为所有对话重新连接 MCP 服务器，同时保留 Chrome 和标签页。下一次操作浏览器时，Chrome 可能再次请求权限。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
@@ -72,7 +72,7 @@ Chrome 会询问是否允许每次连接。批准后，该 Session 可控制浏�
 
 提供方解析固定版本 npm 包的可执行入口，并使用当前 Node 启动。服务进程之前可能运行临时协议探测进程。[共享运行时](../browser-use-runtime/README.zh.md)负责等待 Agent 初始化、逐 Session 串行执行与清理；[MCP 客户端](../../mcp/mcp-client/README.zh.md)负责传输、发现和结果投影。
 
-只要活动 Session 保持连接，浏览器状态就会跨轮次保留。MCP 服务器在经验证的 Session 当前工作目录中启动；Session 后续改变目录时，服务器保留启动目录。销毁会等待服务器关闭，再释放资源。重新加载后恢复 Session 会创建新的浏览器运行状态；已保存的对话历史不会还原 Cookie 或页面。
+启动和端点附加模式在经过验证的 Session 当前工作目录中启动 MCP 服务器。自动连接模式在 Harness 进程的工作目录中启动一个 MCP 服务器，并在 profile 作用域内公开工具。创建或关闭对话不会重启该服务器。
 
 </details>
 
@@ -94,7 +94,7 @@ Chrome 会询问是否允许每次连接。批准后，该 Session 可控制浏�
 
 #### 模型可见内容
 
-工具以 `mcp__chrome-devtools-mcp__<tool>` 命名，保留上游描述和 JSON schema。文本与截图通过常规工具结果流程进入 Session 日志。截图需要附件存储及支持图片输入的模型路由；其他路由会收到 MCP 图片诊断。MCP 客户端还提供资源工具和注明服务器来源的指导。只有当前 Session 拥有连接后才显示浏览器指导；针对该服务器的资源请求执行相同的所有权检查。
+工具以 `mcp__chrome-devtools-mcp__<tool>` 命名，保留上游描述和 JSON schema。文本与截图通过常规工具结果流程进入 Session 日志。截图需要附件存储及支持图片输入的模型路由。MCP 客户端在工具所属的作用域内提供资源工具和注明服务器来源的指导。
 
 #### Token 影响
 
@@ -111,7 +111,7 @@ Chrome 会询问是否允许每次连接。批准后，该 Session 可控制浏�
 本集成保留固定版本服务器的浏览器与工具限制。
 
 - 仅支持 Chromium；不可选择 Firefox 或 WebKit。
-- 启动失败或取消会拒绝 Session 创建或恢复，并触发客户端清理。断开的客户端不会重试；修复原因后，创建新 Session，或卸载并恢复已有 Session。
+- 启动或端点附加模式下，启动失败或取消会拒绝 Session 创建或恢复，并触发客户端清理。自动连接模式下，MCP 启动失败时仍可使用对话。使用**刷新工具**重新发现工具。
 - 连接独占仅在此提供方实例内有效。其他进程与浏览器用户仍可修改相同页面。
 - 共享资源服务器目录可以显示继承的服务器名称，但不会授予对其他 Session 浏览器的访问权限。
 - 取消不会撤销已发送给浏览器的导航、点击或其他操作。

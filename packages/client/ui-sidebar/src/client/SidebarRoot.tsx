@@ -20,7 +20,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   FishLogo, IconAppsAddOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
-  IconPanelLeftOutlineRegular, focusWithoutRing, isBehindModal, isDarwinDesktop, Menu, ShortcutKeys, Toast, Tooltip, useModalLayer,
+  IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, focusWithoutRing, isBehindModal, isDarwinDesktop,
+  Menu, ShortcutKeys, Toast, Tooltip, useModalLayer,
   writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -28,6 +29,7 @@ import type {
   SidebarPanelActionsOwnerProps, SidebarPanelMetadata, SidebarRootComponentProps, SidebarRootInjected, SidebarSectionOwnerProps,
 } from './contract/slots.ts'
 import { FIXED_PANEL_ID } from './panel-pins.ts'
+import { useRefreshTools } from './refresh-tools.ts'
 import css from './SidebarRoot.module.css'
 
 /** Wide-content unmount delay; matches the 150ms wide-content fade-out. */
@@ -137,6 +139,8 @@ export function SidebarRoot({
   selectPanel,
   setPinned,
   trackEntryClick,
+  browserToolsRunning,
+  refreshBrowserTools,
   useRemoteAccess,
   usePanels,
   useEntryPins,
@@ -175,6 +179,12 @@ export function SidebarRoot({
   // (that is what --dsh-windows-menu-start reserves), so a right-side bubble
   // lands under their text. Below the caption is the only clear side.
   const captionTooltipSide = windowsTitlebar ? 'bottom' : 'right'
+  const refreshTools = useRefreshTools({
+    browserToolsRunning,
+    refreshBrowserTools,
+    confirmCopy: t('session.refreshTools.confirm'),
+    failedCopy: t('session.refreshTools.failed'),
+  })
   // Freeze the content at its expanded width while it fades out (collapsed
   // && wide): the sliding column then clips it instead of reflowing it. The
   // rail layout (.collapsed styles) only applies once the fade settles.
@@ -355,6 +365,28 @@ export function SidebarRoot({
 
       {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}
       {canStartSession && (
+        <Tooltip label={t('session.refreshTools')} delayMs={500} side={captionTooltipSide} disabled={wide}>
+          <button
+            type="button"
+            className={css.newSession}
+            aria-label={t('session.refreshTools')}
+            disabled={refreshTools.pending}
+            onClick={() => {
+              trackEntryClick({ menu_name: 'refresh_tools', position: 'sidebar' })
+              refreshTools.refresh()
+            }}
+          >
+            <span className={css.newSessionLabelMask}><span className={css.newSessionContent}>
+              {wide
+                ? <IconRefreshOutlineRegular size={14} />
+                : <IconRefreshOutlineRegular size={windowsTitlebar ? 16 : 18} />}
+              {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.refreshTools')}</span>}
+            </span></span>
+          </button>
+        </Tooltip>
+      )}
+
+      {canStartSession && (
         <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} side={captionTooltipSide} disabled={wide}>
           <button
             type="button"
@@ -421,6 +453,10 @@ export function SidebarRoot({
 
       {copiedToast !== null && (
         <Toast key={copiedToast} tone="success" text={t('version.copied')} onDone={() => { setCopiedToast(null) }} />
+      )}
+
+      {refreshTools.failure !== null && (
+        <Toast key={refreshTools.failureKey} text={refreshTools.failure} holdMs={6000} onDone={refreshTools.clearFailure} />
       )}
 
       {/* Footer actions stack above Settings in both sidebar widths. */}

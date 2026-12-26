@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const [root, mode] = process.argv.slice(2)
+const failsStartup = mode === 'fail' || (mode === 'fail-until-release' && !existsSync(join(root, 'release')))
 const record = (event, values = {}) => appendFileSync(join(root, 'events.ndjson'), JSON.stringify({ event, pid: process.pid, ...values }) + '\n')
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
 let counter = 0
@@ -17,7 +18,7 @@ lines.on('line', line => {
   switch (request.method) {
     case 'server/discover':
       record('probe')
-      if (mode === 'fail') process.exit(1)
+      if (failsStartup) process.exit(1)
       if (mode === 'hold') return
       {
         const respond = () => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: 'Legacy browser fixture' } }) + '\n')
@@ -33,7 +34,7 @@ lines.on('line', line => {
       break
     case 'initialize':
       record('initialize')
-      if (mode === 'fail') process.exit(1)
+      if (failsStartup) process.exit(1)
       if (mode === 'hold') return
       reply(request.id, {
         protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} },

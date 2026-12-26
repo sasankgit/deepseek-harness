@@ -1,11 +1,12 @@
 /** Window-chrome controls for the fully hidden sidebar (frame shell.leading seat). */
 import {
-  IconNewChatOutlineRegular, IconPanelLeftOutlineRegular, Tooltip,
+  IconNewChatOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: pulls the frame's shell.leading slot declaration.
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SidebarRootInjected } from './contract/slots.ts'
+import { useRefreshTools } from './refresh-tools.ts'
 import css from './HeaderLeadingControls.module.css'
 
 /** Full props of the shell.leading occupant. */
@@ -22,13 +23,19 @@ export type HeaderLeadingControlsProps =
  * @returns the sidebar toggle, plus New Session on Desktop while access allows `session/create`.
  */
 export function HeaderLeadingControls({
-  toggleSidebar, startSession, trackEntryClick, useRemoteAccess, useShortcuts, t,
+  toggleSidebar, startSession, trackEntryClick, browserToolsRunning, refreshBrowserTools, useRemoteAccess, useShortcuts, t,
 }: HeaderLeadingControlsProps) {
   // A page whose access snapshot excludes starting a Session keeps only the sidebar toggle here.
   const canStartSession = useRemoteAccess('session/create')
   const desktop = document.documentElement.hasAttribute('data-platform')
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
   const newShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
+  const refreshTools = useRefreshTools({
+    browserToolsRunning,
+    refreshBrowserTools,
+    confirmCopy: t('session.refreshTools.confirm'),
+    failedCopy: t('session.refreshTools.failed'),
+  })
   return (
     <div className={css.controls}>
       <Tooltip label={t('toggle.open')} shortcutKeys={shortcut?.keys} delayMs={500}>
@@ -41,6 +48,21 @@ export function HeaderLeadingControls({
           onClick={() => { toggleSidebar() }}
         >
           <IconPanelLeftOutlineRegular size={16} />
+        </button>
+      </Tooltip>
+      <Tooltip label={t('session.refreshTools')} delayMs={500}>
+        <button
+          data-refresh-tools
+          type="button"
+          className={css.iconButton}
+          aria-label={t('session.refreshTools')}
+          disabled={refreshTools.pending}
+          onClick={() => {
+            trackEntryClick({ menu_name: 'refresh_tools', position: 'titlebar' })
+            refreshTools.refresh()
+          }}
+        >
+          <IconRefreshOutlineRegular size={16} />
         </button>
       </Tooltip>
       {desktop && canStartSession && (
@@ -58,6 +80,9 @@ export function HeaderLeadingControls({
             <IconNewChatOutlineRegular size={16} />
           </button>
         </Tooltip>
+      )}
+      {refreshTools.failure !== null && (
+        <Toast key={refreshTools.failureKey} text={refreshTools.failure} holdMs={6000} onDone={refreshTools.clearFailure} />
       )}
     </div>
   )

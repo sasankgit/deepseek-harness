@@ -167,6 +167,17 @@ export type SidebarRootInjected = {
   setPinned: (id: string, pinned: boolean) => void
   /** Record activation of an official navigation control without changing navigation. */
   trackEntryClick: (attributes: ProductEventMap['sidebar_menu_click']) => void
+  /**
+   * Whether the active browser provider has a browser action mid-flight.
+   * Rejects when the Host cannot answer, for example when no browser provider is mounted.
+   */
+  browserToolsRunning: () => Promise<boolean>
+  /**
+   * Refresh every Session's browser tool connections: release the browser
+   * connections and re-establish them without a page reload. Rejects with the
+   * Host's failure, including a missing browser provider.
+   */
+  refreshBrowserTools: () => Promise<void>
   /** Private reactive sources bound to framework selector hooks. */
   hooks: {
     panels: ObservableSnapshot<readonly SidebarPanelMetadata[]>

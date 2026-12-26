@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/browser-use-chrome-devtools-mcp/README.md
 /:
-  en: 49dd7963da817a62
-  zh: a1a62d762aacc55d
+  en: 2d88313cf8f77dcd
+  zh: 1bf860e7503dad74
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp:
   en: 869b71c566f146a1
   zh: a07644fd5ff83258
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/summary:
-  en: 2860fff1092fd887
-  zh: da67195905183d63
+  en: b1a4da45b7a1cfa1
+  zh: f9eac4dd97ada0dc
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/table-of-contents:
   en: d152484eb41ac6b4
   zh: ea2227f28624a0e6
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/use-this-package:
-  en: 54628cf7594f6386
-  zh: 8cc5371839ae5f0e
+  en: eb866048bd72ecaa
+  zh: 7c702907ac128ae1
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/understand-the-implementation:
-  en: ff4974b30697f375
-  zh: 5fa16612b4f30198
+  en: 75c3c861d5357d82
+  zh: 57415d29328ac2ab
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/further-exploration:
   en: f97bf132ae1ff7ac
   zh: 74c01d1cbca5281a
@@ -30,8 +30,8 @@
   en: 1adc972910db543b
   zh: 7a06e0d265f19499
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/model-experience/browser-tools-and-screenshots/what-the-model-sees:
-  en: 54df6ff19fe6f99b
-  zh: 8749f57c37836a69
+  en: c0809f46a81c0e9d
+  zh: 6b9bf938c9d2b6e0
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/model-experience/browser-tools-and-screenshots/token-effect:
   en: bc6d5d5db77d5fc3
   zh: bbbd79e4ae29675f
@@ -39,8 +39,8 @@
   en: 86e83cc10f829b2b
   zh: c2e61c09531a5de2
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/known-limitations-and-deferred-work:
-  en: dcbef985851db35b
-  zh: af0fa9f178377044
+  en: ba3a42fa33a9c99f
+  zh: 5f90c05e4cb26c77
 /deepseek-ai-dsh-experimental-browser-use-chrome-devtools-mcp/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

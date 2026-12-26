@@ -35,6 +35,8 @@ The service has no configuration. Provider plugins inject `browserUse` and call 
 
 Providers stop admitting tool calls, close their resources, and await owned work before releasing the registration. `ctx.browserUse.providerName` reports the registered name until release.
 
+Providers with refresh support supply the activity read and reconnect operation for **Refresh tools**. Refresh operates on the provider's connections, and the provider decides which chats share them.
+
 -----
 
 <a id="understand-the-implementation"></a>

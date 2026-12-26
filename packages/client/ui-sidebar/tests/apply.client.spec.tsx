@@ -35,10 +35,16 @@ async function bench(declare = true) {
   await ctx.plugin(SlotRegistry).await()
   const layout = { toggleSidebar: vi.fn(), selectPanel: vi.fn() }
   const uiWorkspace = { startSession: vi.fn() }
+  const browserUseRemote = {
+    status: vi.fn<Context['remote']['browserUse']['status']>(async () => ({ ok: true, value: { running: false } })),
+    refresh: vi.fn<Context['remote']['browserUse']['refresh']>(async () => ({ ok: true, value: { interrupted: false } })),
+  }
   ctx.provide('shortcuts', { catalog: createSnapshotStore([]) } as never)
   ctx.provide('layout', layout)
   ctx.provide('uiWorkspace', uiWorkspace as never)
   ctx.provide('locale', new LocaleRuntime(ctx))
+  ctx.provide('remote', { browserUse: browserUseRemote } as never)
+  ctx.provide('remote.browserUse', browserUseRemote as never)
   const slots = ctx.get('slots') as SlotRegistry
   if (declare) {
     slots.register(
@@ -50,7 +56,7 @@ async function bench(declare = true) {
       SidebarFrame,
     )
   }
-  return { ctx, slots, layout, uiWorkspace }
+  return { ctx, slots, layout, uiWorkspace, browserUseRemote }
 }
 
 describe('ui-sidebar apply', () => {
@@ -59,7 +65,7 @@ describe('ui-sidebar apply', () => {
   })
 
   it('declares only the services it uses', () => {
-    expect(inject).toEqual(['slots', 'layout', 'uiWorkspace', 'locale', 'shortcuts'])
+    expect(inject).toEqual(['slots', 'layout', 'uiWorkspace', 'locale', 'shortcuts', 'remote', 'remote.browserUse'])
   })
 
   it('registers the shell and declares its child seats', async () => {
@@ -81,7 +87,10 @@ describe('ui-sidebar apply', () => {
     expect(leading[0]!.locale).toBe('sidebar')
     expect(leading[0]!.inject).toBe(b.slots.entries('sidebar')[0]!.inject)
     const injected = (b.slots.entries('sidebar')[0]!.inject as () => SidebarRootInjected)()
-    expect(Object.keys(injected)).toEqual(['startSession', 'toggleSidebar', 'selectPanel', 'setPinned', 'trackEntryClick', 'hooks'])
+    expect(Object.keys(injected)).toEqual([
+      'startSession', 'toggleSidebar', 'selectPanel', 'setPinned', 'trackEntryClick',
+      'browserToolsRunning', 'refreshBrowserTools', 'hooks',
+    ])
     expect(injected.hooks.panels.getSnapshot()).toEqual([])
     expect(injected.hooks.entryPins.getSnapshot()).toEqual([])
     expect(injected.hooks.entryActions.getSnapshot()).toBe(false)
@@ -97,6 +106,19 @@ describe('ui-sidebar apply', () => {
     injected.selectPanel(panelId)
     expect(b.layout.selectPanel).toHaveBeenCalledExactlyOnceWith(panelId)
     expectTypeOf<Parameters<SidebarRootInjected['selectPanel']>[0]>().toEqualTypeOf<MainPanelId>()
+  })
+
+  it('drives the Refresh-tools verbs through the browserUse Remote namespace', async () => {
+    const b = await bench()
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const injected = (b.slots.entries('sidebar')[0]!.inject as () => SidebarRootInjected)()
+    await expect(injected.browserToolsRunning()).resolves.toBe(false)
+    expect(b.browserUseRemote.status).toHaveBeenCalledOnce()
+    await injected.refreshBrowserTools()
+    expect(b.browserUseRemote.refresh).toHaveBeenCalledOnce()
+    // A refused call rejects with the Host's failure for the caller's error surface.
+    b.browserUseRemote.refresh.mockResolvedValueOnce({ ok: false, error: new Error('No browser provider is active, so there are no tool connections to refresh.') as never })
+    await expect(injected.refreshBrowserTools()).rejects.toThrow('No browser provider is active')
   })
 
   it('forwards entry clicks to the optional product analytics service without tracking panel selection', async () => {

@@ -3,7 +3,7 @@
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { BrowserMcpConfig, mountSessionMcp, validateBrowserMcpConfig } from '@deepseek-ai/dsh-experimental-browser-use-runtime/mcp'
+import { BrowserMcpConfig, mountSessionMcp, mountSharedMcp, validateBrowserMcpConfig } from '@deepseek-ai/dsh-experimental-browser-use-runtime/mcp'
 import type { BrowserMcpAttachConfig, BrowserMcpLaunchConfig } from '@deepseek-ai/dsh-experimental-browser-use-runtime/mcp'
 import type {} from '@deepseek-ai/dsh-working-directory'
 
@@ -46,12 +46,13 @@ export const Config: Schema<Config, ResolvedConfig> = Schema.union([
 ])
 
 /**
- * Expose Chrome DevTools' upstream catalog through one MCP process per live Session.
- * Attached browsers remain externally owned; the server disables usage statistics.
+ * Share the auto-connected Chrome catalog across Sessions. Launch and endpoint
+ * attachment use Session-owned MCP clients. The server disables usage statistics.
  * @param ctx - provider context supplying browser use, Agents, and tools.
  * @param config - validated browser choice and optional tool timeout.
+ * @returns readiness of the provider, including the first discovery attempt for auto-connect.
  */
-export function apply(ctx: Context, config: ResolvedConfig): void {
+export async function apply(ctx: Context, config: ResolvedConfig): Promise<void> {
   if (config.mode === 'attach') validateBrowserMcpConfig(config)
   const cli = fileURLToPath(import.meta.resolve('chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js'))
   const args = [cli, '--no-usage-statistics']
@@ -63,11 +64,15 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
     args.push('--isolated', `--headless=${String(config.headless)}`)
     if (config.executablePath !== undefined) args.push('--executable-path', config.executablePath)
   }
-  mountSessionMcp(ctx, {
+  const options = {
     name: 'chrome-devtools-mcp',
-    exclusive: config.mode !== 'launch',
     command: process.execPath,
     args,
     ...config.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: config.toolCallTimeoutMs },
-  })
+  }
+  if (config.mode === 'autoConnect') {
+    await mountSharedMcp(ctx, options)
+    return
+  }
+  mountSessionMcp(ctx, { ...options, exclusive: config.mode === 'attach' })
 }

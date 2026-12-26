@@ -44,7 +44,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 
 | Package | Config | Description |
 |---|---|---|
-| `@deepseek-ai/dsh-browser-use` | no | Exclusive named browser-use provider registration |
+| `@deepseek-ai/dsh-browser-use` | no | Exclusive named browser-use provider registration and the human Refresh-tools Remote |
 
 ## bundle
 

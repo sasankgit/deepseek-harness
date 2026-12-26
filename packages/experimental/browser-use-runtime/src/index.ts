@@ -19,7 +19,12 @@ export interface OwnedSessionResource<T> {
 export interface SessionResourceOptions<T> {
   /** Provider name included in lifecycle diagnostics. */
   label: string
-  /** Reserve one existing browser for at most one live Session. */
+  /**
+   * Reserve one existing browser for at most one live Session. Every Session
+   * still acquires its own connection; the reservation is recorded by the
+   * Session whose first browser operation arrives and is released when that
+   * Session is disposed or the resources are reset.
+   */
   exclusive: boolean
   /**
    * Acquire one resource; reject only after rolling back partial acquisition.
@@ -60,7 +65,8 @@ function awaitOperation<T>(operation: Promise<T>, signal: AbortSignal): Promise<
 export class SessionResources<T> {
   private readonly entries = new Map<Agent, Entry<T>>()
   private readonly ownerCleanups = new Map<Agent, () => Promise<void>>()
-  private readonly disposedOwners = new WeakSet<Agent>()
+  private disposedOwners = new WeakSet<Agent>()
+  private exclusiveOwner: Agent | undefined
   private disposing: Promise<void> | undefined
 
   /**
@@ -70,14 +76,13 @@ export class SessionResources<T> {
   constructor(private readonly ctx: Context, private readonly options: SessionResourceOptions<T>) {}
 
   /**
-   * Check admission without reserving or acquiring a browser.
+   * Check admission without acquiring a browser or recording a claim.
    * @param agent - exact live Agent that would own the resource.
-   * @returns whether this owner can use or acquire the configured browser.
+   * @returns whether this owner can acquire the configured browser and run its first operation.
    */
   available(agent: Agent): boolean {
     return this.disposing === undefined && !this.disposedOwners.has(agent)
       && this.ctx.get('agents')?.get(agent.id) === agent
-      && (this.entries.has(agent) || !this.options.exclusive || this.entries.size === 0)
   }
 
   /**
@@ -97,6 +102,8 @@ export class SessionResources<T> {
 
   /**
    * Run after earlier operations on this Session settle; other Sessions proceed independently.
+   * Under an exclusive attachment the first operation of a Session records it as the
+   * owner, and an operation from any other live Session is refused while one is recorded.
    * Cancellation stops this caller's acquisition wait without canceling Session-owned initialization.
    * It reaches an active provider operation and prevents queued work from starting.
    * @param agent - exact live resource owner.
@@ -106,6 +113,12 @@ export class SessionResources<T> {
    */
   run<R>(agent: Agent, signal: AbortSignal, operation: (resource: T, signal: AbortSignal) => Promise<R>): Promise<R> {
     signal.throwIfAborted()
+    if (this.options.exclusive && this.exclusiveOwner !== agent) {
+      if (this.exclusiveOwner !== undefined) {
+        throw new Error(`${this.options.label}: attached browser is already reserved by Session ${String(this.exclusiveOwner.id)}`)
+      }
+      this.exclusiveOwner = agent
+    }
     const entry = this.entry(agent)
     const combined = AbortSignal.any([signal, entry.controller.signal])
     const releaseDisposed = () => {
@@ -145,19 +158,30 @@ export class SessionResources<T> {
     })
   }
 
+  /**
+   * Re-arm acquisition after {@link dispose}: clear the quiescent state so the
+   * provider can close its connections and then accept fresh ones without a process
+   * restart, and release the exclusive claim with the closed connections. The
+   * resource open callback remains closed over the same provider fiber.
+   */
+  reset(): void {
+    this.disposing = undefined
+    this.disposedOwners = new WeakSet()
+    this.exclusiveOwner = undefined
+    this.entries.clear()
+    this.ownerCleanups.clear()
+  }
+
   private entry(agent: Agent): Entry<T> {
     if (this.disposing !== undefined || this.disposedOwners.has(agent) || this.ctx.get('agents')?.get(agent.id) !== agent) {
       throw new Error(`${this.options.label}: Session is not a live browser owner`)
     }
     const current = this.entries.get(agent)
     if (current !== undefined) return current
-    if (this.options.exclusive && this.entries.size > 0) {
-      const owners = [...this.entries.keys()].map(owner => String(owner.id))
-      throw new Error(`${this.options.label}: attached browser is already reserved by Session${owners.length === 1 ? '' : 's'} ${owners.join(', ')}`)
-    }
     if (!this.ownerCleanups.has(agent)) {
       const cleanup = agent.ctx.effect(() => async () => {
         this.disposedOwners.add(agent)
+        if (this.exclusiveOwner === agent) this.exclusiveOwner = undefined
         const owned = this.entries.get(agent)
         if (owned !== undefined) await this.closeEntry(agent, owned)
         this.ownerCleanups.delete(agent)
